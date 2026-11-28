@@ -22,7 +22,7 @@ const dayShift = () => { const s = S && S.settings; return { h: s ? +s.dayStartH
 const dayKey = d => { const o = dayShift(); return TZ.key(d, utz(), o.h, o.m); };
 const k2d = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
 const addD = (d, n) => { d = new Date(d); d.setDate(d.getDate() + n); return d; };
-const dur = s => Math.max(0, (new Date(s.end) - new Date(s.start)) / 1000 - (+s.breakSec || 0));
+const dur = s => (typeof Segments !== 'undefined' ? Segments.studySec(s) : Math.max(0, (new Date(s.end) - new Date(s.start)) / 1000 - (+s.breakSec || 0)));
 const fmtH = s => { s = Math.round((s || 0) / 60); const h = Math.floor(s / 60), m = s % 60; return h ? `${h}h ${pad(m)}m` : `${m}m`; };
 // y-axis: nice time ticks (3-5) and compact labels
 const niceT = mx => { const st = [300, 900, 1800, 3600, 7200, 10800, 14400, 21600, 43200, 86400, 172800, 360000, 720000, 1800000, 3600000, 7200000, 18000000]; const s = st.find(x => mx / x <= 4) || Math.ceil(mx / 4 / 3600000) * 3600000, n = Math.max(2, Math.ceil(mx / s - 1e-9)); return { top: s * n, ticks: [...Array(n + 1)].map((_, i) => i * s) }; };
@@ -460,9 +460,13 @@ function tzBackfill() { if (!S || S.settings.timezone || tzFilling) return; cons
 let stateGen = 0;
 async function load() {
   const gen = ++stateGen;
+  await flushTimerQueue().catch(() => {}); // replay clicks captured before a reload or a dropped request, with their original stamps
   const [s, st] = await Promise.all([api('/api/state'), api('/api/stats' + (sel ? '?subject=' + encodeURIComponent(sel) : ''))]);
   if (gen !== stateGen) return;
-  S = s; ST = st; if (!S.subjects.includes(sel)) sel = S.active?.subject || S.subjects[0]; applyAccent(); applyNowSize(); syncTplNav(); tzBackfill(); carryAccent(); syncTabTitle(Date.now(), true); syncTabWorker(); armDayTitle();
+  S = s; ST = st;
+  if (timerQueue().length) { const local = timerRecall(); if (local) S.active = local; } // a click the server has not stored yet keeps its client stamp
+  timerRemember(S.active);
+  if (!S.subjects.includes(sel)) sel = S.active?.subject || S.subjects[0]; applyAccent(); applyNowSize(); syncTplNav(); tzBackfill(); carryAccent(); syncTabTitle(Date.now(), true); syncTabWorker(); armDayTitle();
 }
 async function refresh() { settleLogo(); await load(); render(); } // same view, fresh data: keep the poll, don't replay the load-in
 const live = () => { const a = S?.active; return a ? a.accum + (a.paused ? 0 : (Date.now() - new Date(a.start)) / 1000) : 0; };
@@ -945,19 +949,51 @@ ACT.tAct = async b => {
   await refresh();
 };
 const savePomo = () => (localStorage.pomo = JSON.stringify(UI.pomo));
+// Wall-clock instant of a click. Stored on the timer before the request leaves, so a reload or a late
+// retry still has the moment the button was pressed, not the moment the server happened to save.
+function timerAt() { return new Date().toISOString(); }
+function timerSlot(name) { return 'shTimer' + name + ':' + ((typeof ME !== 'undefined' && ME && ME.id) || '0'); }
+function timerQueue() { try { const q = JSON.parse(localStorage[timerSlot('Q')] || '[]'); return Array.isArray(q) ? q : []; } catch { return []; } }
+function timerQueueSave(q) { try { const k = timerSlot('Q'); if (!q || !q.length) localStorage.removeItem(k); else localStorage[k] = JSON.stringify(q.slice(-40)); } catch { /* ignore */ } }
+function timerRemember(active) { try { const k = timerSlot(''); if (active) localStorage[k] = JSON.stringify(active); else localStorage.removeItem(k); } catch { /* ignore */ } }
+function timerRecall() { try { const a = JSON.parse(localStorage[timerSlot('')] || 'null'); return a && a.start ? a : null; } catch { return null; } }
+function mirrorTimer(type, at, body) {
+  if (!S || typeof Segments === 'undefined' || !type) return;
+  if (type === 'stop' || type === 'discard') S.active = null;
+  else { const r = Segments.applyEvent(S.active, type, new Date(at), body || {}); if (r && !r.stale && r.active) S.active = r.active; }
+  timerRemember(S.active); syncTabTitle(Date.now(), true); tick(); NOW.draw();
+}
+async function flushTimerQueue() {
+  const q = timerQueue(); if (!q.length) return null;
+  const left = []; let last = null, failed = false;
+  for (const e of q) {
+    if (failed) { left.push(e); continue; }
+    try { last = await api(e.path, 'POST', e.body); }
+    catch (err) { const msg = (err && err.message) || ''; if (/Timer not running|stale timer event/.test(msg)) continue; left.push(e); failed = true; }
+  }
+  timerQueueSave(left);
+  if (failed) throw new Error('You are offline. This time is saved and will sync when you reconnect.');
+  return last;
+}
+async function postTimer(path, body, localType) {
+  const at = body.at || timerAt(); body = { ...body, at };
+  timerQueueSave(timerQueue().concat([{ path, body, at }]));
+  mirrorTimer(localType, at, body);
+  const last = await flushTimerQueue(); timerPing(); return last;
+}
 ACT.start = async () => {
-  const f = tFields(), mode = UI.mode, body = { ...f, mode }; localStorage.activity = f.activity;
+  const f = tFields(), mode = UI.mode, body = { ...f, mode, at: timerAt() }; localStorage.activity = f.activity;
   if (mode === 'countdown') body.targetSec = UI.target * 60;
   if (mode === 'pomodoro') { body.targetSec = S.settings.pomodoro.focusMin * 60; UI.pomo = { cycle: (UI.pomo?.cycle || 0) % S.settings.pomodoro.cycles + 1, phase: 'focus' }; savePomo(); }
-  await api('/api/timer/start', 'POST', body); track('study_session_start', { mode, subject: subjParam(sel) }); keepAwake(true); await refresh();
+  await postTimer('/api/timer/start', body, 'start'); track('study_session_start', { mode, subject: subjParam(sel) }); keepAwake(true); await refresh();
 };
-ACT.pause = async () => { await api('/api/timer/pause', 'POST'); timerPing(); await refresh(); };
-ACT.resume = async () => { await api('/api/timer/start', 'POST', {}); timerPing(); await refresh(); };
+ACT.pause = async () => { await postTimer('/api/timer/pause', { at: timerAt() }, 'pause'); await refresh(); };
+ACT.resume = async () => { await postTimer('/api/timer/start', { at: timerAt() }, 'resume'); await refresh(); };
 async function timerFinish() { UI.pomo = null; savePomo(); keepAwake(false); exitFs(); timerPing(); }
 // tell other tabs the session changed (they refresh and the now-studying card follows)
 const timerPing = () => { try { localStorage.shTimerPing = Date.now(); } catch { /* ignore */ } };
 window.addEventListener('storage', e => { if (e.key === 'shTimerPing' && ME) refresh().catch(() => {}); });
-ACT.discard = async () => { if (!S.active || !confirm('Discard this session? It will not be saved.')) return; await api('/api/timer/discard', 'POST', {}); await timerFinish(); await refresh(); toast('Session discarded'); };
+ACT.discard = async () => { if (!S.active || !confirm('Discard this session? It will not be saved.')) return; timerQueueSave([]); await postTimer('/api/timer/discard', {}, 'discard'); await timerFinish(); await refresh(); toast('Session discarded'); };
 ACT.stop = async () => { const f = tFields(), a = S.active; if (!a) return;
   const secs = (a.accum || 0) + (a.paused ? 0 : (Date.now() - new Date(a.start)) / 1000), short = secs < 30;
   const finish = timerFinish;
@@ -966,9 +1002,9 @@ ACT.stop = async () => { const f = tFields(), a = S.active; if (!a) return;
     <div class="row wrap"><button class="btn danger" value="discard">Discard</button><span class="sp"></span><button class="btn" value="cancel">Keep going</button>${short ? '' : '<button class="btn primary" value="save">Save</button>'}</div>`,
   async (v, fm) => {
     if (v === 'discard') return ACT.discard();
-    const r = await api('/api/timer/stop', 'POST', { note: f.note || a.note || '', activity: f.activity || a.activity || '', subject: sel, focus: +fm.focus.value || null, progress: +fm.progress.value || null });
-    if (r.session) track('study_session_log', { duration_min: Math.round(dur(r.session) / 60), subject: subjParam(r.session.subject), source: 'timer' });
-    await finish(); await refresh(); checkAchievements(); if (r.session) toast(`Saved ${fmtH(dur(r.session))} of ${r.session.subject}`); });
+    const r = await postTimer('/api/timer/stop', { at: timerAt(), note: f.note || a.note || '', activity: f.activity || a.activity || '', subject: sel, focus: +fm.focus.value || null, progress: +fm.progress.value || null }, 'stop');
+    if (r && r.session) track('study_session_log', { duration_min: Math.round(dur(r.session) / 60), subject: subjParam(r.session.subject), source: 'timer' });
+    await finish(); await refresh(); checkAchievements(); if (r && r.session) toast(`Saved ${fmtH(dur(r.session))} of ${r.session.subject}`); });
 };
 async function afterSave(s) { await refresh(); checkAchievements(); if (!s) return toast('Too short to save (<30s)'); toast(`Saved ${fmtH(dur(s))} of ${s.subject}`, 'Rate it', () => rateSession(s)); }
 function rateSession(s) {
@@ -977,7 +1013,9 @@ function rateSession(s) {
   async (_, f) => { await api('/api/sessions/' + s.id, 'PUT', { focus: +f.focus.value || null, progress: +f.progress.value || null }); refresh(); });
 }
 async function finishTarget() {
-  const a = S.active, f = tFields(); const r = await api('/api/timer/stop', 'POST', { note: f.note || a.note || '', activity: f.activity || a.activity || '', subject: a.subject });
+  const a = S.active, f = tFields();
+  const hit = new Date(+new Date(a.start) + Math.max(0, ((+a.targetSec || 0) - (+a.accum || 0)) * 1000)).toISOString();
+  const r = (await postTimer('/api/timer/stop', { at: hit, note: f.note || a.note || '', activity: f.activity || a.activity || '', subject: a.subject }, 'stop')) || {};
   if (r.session) track('study_session_log', { duration_min: Math.round(dur(r.session) / 60), subject: subjParam(r.session.subject), source: a.mode || 'timer' });
   if (a.mode === 'pomodoro') {
     const pc = S.settings.pomodoro, long = (UI.pomo?.cycle || 1) >= pc.cycles, len = (long ? pc.longMin : pc.shortMin) * 60;
@@ -1055,7 +1093,7 @@ ACT.taskDone = async b => { const id = b.dataset.id, done = b.checked; await api
 function itemHTML(s, selectable) {
   const m = [s.activity, s.note].filter(Boolean).map(esc).join(' · ');
   return `<div class="item ${UI.selected.has(s.id) ? 'sel' : ''}" data-act="edit" data-id="${s.id}">${selectable ? `<input type="checkbox" class="chk" data-act="selOne" data-id="${s.id}" ${UI.selected.has(s.id) ? 'checked' : ''}>` : ''}<span class="dot" style="background:${color(s.subject)}"></span>
-    <div class="grow"><div>${esc(s.subject)} ${s.focus ? `<small class="muted">focus ${'★'.repeat(s.focus)}</small>` : ''}</div><div class="n">${fmtTime(s.start)}–${fmtTime(s.end)}${s.breakSec ? ` · ${fmtH(s.breakSec)} break` : ''}${m ? ' · ' + m : ''}</div></div><div class="t">${fmtH(dur(s))}</div></div>`;
+    <div class="grow"><div>${esc(s.subject)} ${s.focus ? `<small class="muted">focus ${'★'.repeat(s.focus)}</small>` : ''}</div><div class="n">${fmtTime(s.start)}–${fmtTime(s.end)}${s.segments && s.segments.length > 1 ? ` · ${s.segments.length} intervals` : ''}${s.breakSec ? ` · ${fmtH(s.breakSec)} break` : ''}${m ? ' · ' + m : ''}</div></div><div class="t">${fmtH(dur(s))}</div></div>`;
 }
 const F = { subj: '', act: '', from: '', to: '', q: '' };
 function filtered() { const q = F.q.toLowerCase();
@@ -1100,6 +1138,15 @@ ACT.add = () => openAdd();
 $('addBtn').onclick = () => openAdd();
 document.addEventListener('keydown', e => { if ((e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey && !e.altKey && ME && !$('dlg').open && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && !e.target.isContentEditable) { e.preventDefault(); openAdd(); } });
 ACT.edit = (b, e) => { if (e.target.closest('.chk')) return; editSession(S.sessions.find(s => s.id === +b.dataset.id)); };
+function segmentRows(s) {
+  const segs = typeof Segments !== 'undefined' ? Segments.segmentsOf(s) : (Array.isArray(s.segments) ? s.segments : []);
+  if (!segs.length) return '';
+  return `<div class="seg-list"><span class="muted small">Active intervals</span><ul>${segs.map(g => {
+    const sec = Math.max(0, (new Date(g.end) - new Date(g.start)) / 1000);
+    const sub = g.subject && g.subject !== s.subject ? ' · ' + esc(g.subject) : '';
+    return `<li><span>${fmtTime(g.start)}\u2013${fmtTime(g.end)}${sub}</span><span class="muted">${fmtH(sec)}</span></li>`;
+  }).join('')}</ul>${segs.length > 1 ? '<p class="muted small">Changing the start or end replaces these with one interval.</p>' : ''}</div>`;
+}
 function editSession(s, preset = {}) {
   const st = s ? new Date(s.start) : preset.start || new Date(Date.now() - 3600e3), en = s ? new Date(s.end) : preset.end || new Date(), q = S.settings.quickDurations;
   const durMin = Math.max(1, Math.round((en - st) / 6e4)), brkMin = s ? Math.round((s.breakSec || 0) / 60) : 0;
@@ -1107,6 +1154,7 @@ function editSession(s, preset = {}) {
     <div class="row"><div><label>Subject</label><select name="subject">${opt(S.subjects, s ? s.subject : sel)}</select></div><div><label>Activity</label><select name="activity">${opt(S.activities, s ? s.activity || '' : localStorage.activity || '', '—')}</select></div></div>
     <label>Date</label><input type="date" name="date" value="${ik(st)}" required>
     <div class="row sess-times"><div><label>Start</label><input type="time" name="start" value="${wallHM(st)}" required></div><div><label>End</label><input type="time" name="end" value="${wallHM(en)}" required></div><div><label for="brk">Break</label>${Dur.fields({ id: 'brk', label: 'Break', minutes: brkMin, maxMin: 1440 })}</div></div>
+    ${s ? segmentRows(s) : ''}
     <div class="row"><div><label for="durm">Duration</label>${Dur.fields({ id: 'durm', name: 'durm', label: 'Duration', minutes: durMin, minMin: 1, maxMin: 1440 })}</div></div>
     ${!s ? `<div class="row wrap gap small">Quick (ending now): ${q.map(m => `<button type="button" class="chip" data-dact="quick" data-m="${m}">${Dur.short(m)}</button>`).join('')}</div>` : ''}
     <label>Note</label><input name="note" value="${esc(s?.note || '')}">

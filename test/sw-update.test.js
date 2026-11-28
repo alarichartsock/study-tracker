@@ -53,10 +53,10 @@ function loadSW() {
   return { sandbox, stores, deleted, fetched, order, fire, skipped: () => skipped, claimed: () => claimed };
 }
 
-test('shell cache is v179 and only old studyhertz-shell caches are dropped', () => {
+test('shell cache is v180 and only old studyhertz-shell caches are dropped', () => {
   const sw = loadSW();
-  assert.equal(sw.sandbox.SHSW.CACHE, 'studyhertz-shell-v179');
-  assert.deepEqual(sw.sandbox.SHSW.staleShellCaches(['studyhertz-shell-v174', 'studyhertz-shell-v175', 'studyhertz-shell-v176', 'studyhertz-shell-v179', 'other-cache'], 'studyhertz-shell-v179'), ['studyhertz-shell-v174', 'studyhertz-shell-v175', 'studyhertz-shell-v176']);
+  assert.equal(sw.sandbox.SHSW.CACHE, 'studyhertz-shell-v180');
+  assert.deepEqual(sw.sandbox.SHSW.staleShellCaches(['studyhertz-shell-v174', 'studyhertz-shell-v175', 'studyhertz-shell-v176', 'studyhertz-shell-v180', 'other-cache'], 'studyhertz-shell-v180'), ['studyhertz-shell-v174', 'studyhertz-shell-v175', 'studyhertz-shell-v176']);
   const o = 'https://studyhertz.com';
   const H = sw.sandbox.SHSW.shouldHandleFetch, F = sw.sandbox.SHSW.wantsFresh;
   assert.equal(H({ method: 'GET' }, new URL(o + '/app.js')), true);
@@ -78,8 +78,8 @@ test('install skipWaiting()s after a reload fetch; a failed shell does not activ
   assert.equal(sw.skipped(), true);
   assert.ok(sw.fetched.length >= 5);
   assert.ok(sw.fetched.every(r => r.cache === 'reload'), 'shell install bypasses the HTTP cache');
-  assert.ok(sw.stores.get('studyhertz-shell-v179').has('/app.js'));
-  assert.ok(sw.stores.get('studyhertz-shell-v179').has('/'));
+  assert.ok(sw.stores.get('studyhertz-shell-v180').has('/app.js'));
+  assert.ok(sw.stores.get('studyhertz-shell-v180').has('/'));
   const bad = loadSW();
   bad.sandbox.failPath = '/style.css';
   await assert.rejects(() => bad.fire('install'));
@@ -90,7 +90,7 @@ test('activate deletes old shell caches then claims clients', async () => {
   const sw = loadSW();
   sw.stores.set('studyhertz-shell-v174', new Map([['/', new Response('old')]]));
   sw.stores.set('studyhertz-shell-v175', new Map([['/', new Response('prev')]]));
-  sw.stores.set('studyhertz-shell-v179', new Map());
+  sw.stores.set('studyhertz-shell-v180', new Map());
   sw.stores.set('other-cache', new Map([['/x', new Response('keep')]]));
   await sw.fire('activate');
   assert.deepEqual(sw.deleted, ['studyhertz-shell-v174', 'studyhertz-shell-v175']);
@@ -98,7 +98,7 @@ test('activate deletes old shell caches then claims clients', async () => {
   assert.ok(sw.order.indexOf('delete:studyhertz-shell-v175') < sw.order.indexOf('claim'));
   assert.equal(sw.stores.has('studyhertz-shell-v174'), false);
   assert.equal(sw.stores.has('studyhertz-shell-v175'), false);
-  assert.equal(sw.stores.has('studyhertz-shell-v179'), true);
+  assert.equal(sw.stores.has('studyhertz-shell-v180'), true);
   assert.equal(sw.stores.has('other-cache'), true);
 });
 
@@ -109,7 +109,7 @@ test('app.js and the HTML shell are network-first with cache reload, and fall ba
   assert.equal(online.status, 200);
   assert.equal(await online.text(), 'ok:/app.js');
   assert.equal(sw.fetched.at(-1).cache, 'reload');
-  assert.ok(sw.stores.get('studyhertz-shell-v179').has('/app.js'));
+  assert.ok(sw.stores.get('studyhertz-shell-v180').has('/app.js'));
   const nav = await respond({ method: 'GET', url: 'https://studyhertz.com/pricing', mode: 'navigate', credentials: 'same-origin' });
   assert.equal(await nav.text(), 'ok:/pricing');
   assert.equal(sw.fetched.at(-1).cache, 'reload');

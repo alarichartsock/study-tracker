@@ -44,6 +44,7 @@ main{max-width:980px;margin:0 auto;padding:20px}
 .day{margin:18px 0 8px;display:flex;justify-content:space-between;color:var(--muted);font-size:13px;font-weight:600}
 .item{display:flex;align-items:center;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:6px;cursor:pointer}
 .item:hover{border-color:var(--acc)}.item .grow{flex:1;min-width:0}.item .t{font-variant-numeric:tabular-nums;font-weight:600}.item .n{color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.seg-list{margin:4px 0 12px}.seg-list ul{list-style:none;margin:6px 0 0;padding:0}.seg-list li{display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums;padding:5px 0;border-top:1px solid var(--line);font-size:13px}
 .list .item{cursor:default}.subj-row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}.subj-row>span:first-child,.subj-row>input+span{flex:1;min-width:0}
 /* Settings subjects: swatch and name on the left, name filling the row. The weekly goal picker sits
    in .subj-side with rename and remove, so the controls share one left edge on the right of the name. */

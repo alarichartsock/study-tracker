@@ -1,8 +1,8 @@
 // Offline-friendly app shell. API calls always go to the network (never cached).
 // HTML, app.js and styles are fetched with cache:'reload' so a CDN/HTTP cache cannot
 // satisfy them with a stale copy while online. Offline falls back to this cache.
-const CACHE = 'studyhertz-shell-v179';
-const SHELL = ['/', '/app.js', '/mix.js', '/mcat.js', '/templates.js', '/tz.js', '/duration.js', '/html-duration-picker.js', '/practice.js', '/trophy-spec.js', '/trophy-tier.js', '/trophy-art.js', '/color-clamp.js', '/style.css', '/favicon.svg', '/manifest.webmanifest', '/icon-192.png', '/favicon.ico', '/favicon-32.png', '/apple-touch-icon.png', '/consent.js', '/i18n.js', '/privacy', '/terms'];
+const CACHE = 'studyhertz-shell-v180';
+const SHELL = ['/', '/app.js', '/mix.js', '/mcat.js', '/templates.js', '/tz.js', '/segments.js', '/duration.js', '/html-duration-picker.js', '/practice.js', '/trophy-spec.js', '/trophy-tier.js', '/trophy-art.js', '/color-clamp.js', '/style.css', '/favicon.svg', '/manifest.webmanifest', '/icon-192.png', '/favicon.ico', '/favicon-32.png', '/apple-touch-icon.png', '/consent.js', '/i18n.js', '/privacy', '/terms'];
 function staleShellCaches(keys, current) { return keys.filter(k => k.startsWith('studyhertz-shell-') && k !== current); }
 function shouldHandleFetch(request, url) {
   if (!request || request.method !== 'GET' || !url || url.origin !== location.origin) return false;
