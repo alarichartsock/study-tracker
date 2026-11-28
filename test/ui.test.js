@@ -86,7 +86,7 @@ test('stats activity, weekday and hour bars stack by subject color', () => {
   assert.match(js, /bars\(c\.byActivity, c\.total, \(\) => 'var\(--acc\)', c\.matrix\.activitySubject\)/);
   assert.match(js, /c\.byWeekdaySubject\)/); assert.match(js, /c\.byHourSubject\)/);
   assert.match(js, /bars\(c\.bySubject, c\.total, color\)\}/); assert.match(js, /<span>Medals<\/span>/);
-  assert.match(js, /const enter = !render\.painted \|\| render\.view !== view/);
+  assert.match(js, /const enter = \(!render\.painted \|\| render\.view !== view\) && !render\.suppressEnter/);
   assert.match(css, /\.bar\.segs\{display:flex\}/); assert.doesNotMatch(css, /\.bar\.segs\{[^}]*animation/); assert.match(css, /\.stack \.hcol-bar i:last-child\{border-radius:3px 3px 0 0\}/);
   assert.match(pub('sw.js'), /studyhertz-shell-v179/);
 });
@@ -284,9 +284,10 @@ test('trophy drawings track the cursor while hovered (one part each, faint when 
 test('load-in plays on a cold open or a view change, not on the periodic same-view refresh', () => {
   const js = pub('app.js'), css = pub('style.css');
   assert.match(js, /setInterval\(\(\) => \{ if \(ME && !document\.hidden && !\$\('dlg'\)\.open && \['timer', 'dash'\]\.includes\(view\)\) refresh\(\)/); // the poll stays
-  assert.match(js, /const enter = !render\.painted \|\| render\.view !== view/);
+  assert.match(js, /const enter = \(!render\.painted \|\| render\.view !== view\) && !render\.suppressEnter/);
   assert.match(js, /if \(enter\) \{ m\.classList\.remove\('enter'\); void m\.offsetWidth; m\.classList\.add\('enter'\); \} else \{ m\.scrollTop = top; scrollTo\(0, win\); settleLogo\(\); \}/);
   assert.match(js, /if \(!enter && render\.sig === sig\)/); // an unchanged stats poll does not rebuild the page
+  assert.match(js, /render\.suppressEnter = !!shUpdateBoot; render\.painted = false; go\(view\)/); // a real cold open still plays; an update reload sets suppressEnter
   assert.match(js, /render\.painted = false; go\(view\)/); // boot is a cold open
   assert.match(js, /async function refresh\(\) \{ settleLogo\(\); await load\(\); render\(\); \}/);
   assert.match(js, /function armLogo\(\)/); assert.match(js, /if \(app\.classList\.contains\('hid'\)\) armLogo\(\)/);
