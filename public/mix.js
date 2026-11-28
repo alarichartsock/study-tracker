@@ -2,7 +2,8 @@
 (function (root) {
   'use strict';
   const MODES = ['auto', 'subject', 'accent', 'static'], WINDOWS = ['day', 'week', 'month', 'all'], MAX = 5;
-  const secs = s => Math.max(0, (new Date(s.end) - new Date(s.start)) / 1000 - (+s.breakSec || 0));
+  const Seg = typeof module === 'object' && module.exports ? require('./segments.js') : root.Segments;
+  const secs = s => Seg ? Seg.studySec(s) : Math.max(0, (new Date(s.end) - new Date(s.start)) / 1000 - (+s.breakSec || 0));
   // Start of the current day/week(Mon)/month (or the epoch for 'all'), honouring the "day starts at hour" setting.
   const TZL = typeof module === 'object' && module.exports ? require('./tz.js') : root.TZ;
   // With an IANA zone, day/week/month boundaries are midnights in that zone (DST-safe); else the device zone.

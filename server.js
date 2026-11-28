@@ -4,6 +4,7 @@ const http = require('http'), fs = require('fs'), path = require('path'), zlib =
 const auth = require('./lib/auth'), csv = require('./lib/csv'), stats = require('./lib/stats'), analytics = require('./lib/analytics');
 const reqlog = require('./lib/reqlog'), usage = require('./lib/usage'), reports = require('./lib/reports'), achN = require('./lib/achnotify'), TSpec = require('./public/trophy-spec.js');
 const mix = require('./public/mix.js');
+const Segments = require('./public/segments.js');
 const MCAT = require('./public/mcat.js');
 const PRACTICE = require('./public/practice.js');
 const { Store, PALETTE, TEMPLATES } = require('./lib/store');
@@ -33,7 +34,7 @@ const openaiAds = require('./lib/openai-ads');
 const tiktokAds = require('./lib/tiktok-ads');
 const EXAMS = require('./lib/exams');
 const STATIC = { '/': 'index.html', ...Object.fromEntries(EXAMS.ORDER.map(s => ['/' + s, 'index.html'])), '/i18n.js': 'i18n.js', ...Object.fromEntries(Object.keys(require('./lib/i18n').ROUTES).map(r => [r, 'index.html'])), ...Object.fromEntries(require('./lib/i18n').LANGS.filter(l => l !== 'en').map(l => ['/i18n/' + l.toLowerCase() + '.json', 'i18n/' + l.toLowerCase() + '.json'])), '/BingSiteAuth.xml': 'BingSiteAuth.xml', '/index.html': 'index.html', '/app.js': 'app.js', '/mix.js': 'mix.js', '/mcat.js': 'mcat.js', '/templates.js': 'templates.js', '/tz.js': 'tz.js', '/practice.js': 'practice.js', '/trophy-spec.js': 'trophy-spec.js', '/trophy-tier.js': 'trophy-tier.js', '/trophy-art.js': 'trophy-art.js', '/color-clamp.js': 'color-clamp.js',
-  '/style.css': 'style.css', '/favicon.svg': 'favicon.svg',
+  '/segments.js': 'segments.js', '/style.css': 'style.css', '/favicon.svg': 'favicon.svg',
   '/manifest.webmanifest': 'manifest.webmanifest', '/sw.js': 'sw.js', '/icon-192.png': 'icon-192.png', '/icon-512.png': 'icon-512.png', '/apple-touch-icon.png': 'apple-touch-icon.png', '/favicon.ico': 'favicon.ico', '/favicon-32.png': 'favicon-32.png', '/terms': 'terms.html', '/terms.html': 'terms.html', '/terms/v1.0': 'terms-v1.0.html', '/terms/v1.1': 'terms.html', '/consent.js': 'consent.js', '/privacy': 'privacy.html', '/affiliates': 'affiliates.html', '/privacy.html': 'privacy.html', '/pricing': 'index.html', '/og-image.png': 'og-image.png' };
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
   '.webmanifest': 'application/manifest+json', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.ico': 'image/x-icon', '': 'text/plain; charset=utf-8' };
@@ -362,11 +363,17 @@ function createApp(opts = {}) {
     const meta = {}; subs.forEach((n, i) => { meta[n] = ud.subjectMeta[n] || { color: PALETTE[i % PALETTE.length], weeklyGoalMin: 0, credits: 0 }; });
     ud.template = r.id; ud.subjects = subs; ud.subjectMeta = meta; ud.activities = acts; return ud; };
   const ensureActivity = (ud, name) => { if (name && !ud.activities.includes(name)) ud.activities.push(name); };
+  // Segments ride along when the client sends them (import, or an edit that did not move the clock).
+  // A plain manual entry gets one segment covering start→end. Each run is at most 7 days; the whole
+  // window (including pauses) at most 31. A manual entry with no segments still cannot exceed 24h.
   const cleanSession = j => {
-    const st = new Date(j.start), en = new Date(j.end);
-    if (isNaN(st) || isNaN(en) || en <= st || en - st > 864e5) throw new Error('invalid start/end');
-    const breakSec = Math.round(numIn(j.breakSec || 0, 0, (en - st) / 1000));
-    const out = { subject: str(j.subject || 'Other', 60), activity: str(j.activity, 60), note: str(j.note, 1000), start: st.toISOString(), end: en.toISOString(), breakSec };
+    const st = new Date(j.start), en = new Date(j.end), span = +en - +st;
+    const segs = [];
+    if (Array.isArray(j.segments)) for (const g of j.segments.slice(0, 200)) { const c = Segments.cleanSeg(g); if (c && +new Date(c.end) - +new Date(c.start) <= 7 * 864e5) segs.push(c); }
+    if (isNaN(span) || !(span > 0) || span > 31 * 864e5 || (!segs.length && span > 864e5)) throw new Error('invalid start/end');
+    const breakSec = Math.round(numIn(j.breakSec || 0, 0, span / 1000));
+    const out = { subject: str(j.subject || 'Other', 60), activity: str(j.activity, 60), note: str(j.note, 1000), start: st.toISOString(), end: en.toISOString(), breakSec,
+      segments: segs.length ? segs : [{ start: st.toISOString(), end: en.toISOString() }] };
     for (const k of ['focus', 'progress']) out[k] = j[k] ? Math.round(numIn(j[k], 1, 5)) : null;
     if (j.mode) out.mode = ['stopwatch', 'pomodoro', 'countdown', 'manual'].includes(j.mode) ? j.mode : 'manual';
     return out;
@@ -615,15 +622,31 @@ function createApp(opts = {}) {
         const sum = importDone(before); save(); return send(res, 200, { added: r.sessions.length, skipped: r.skipped, columns: r.columns, summary: sum });
       }
       // ---- timer ----
+      // `at` is the client clock at the click (ISO). The server keeps that instant on the active timer,
+      // so a reload reads it back instead of inventing one when the session is saved. A missing or wild
+      // stamp falls back to the server clock. A stamp from before the open interval is a stale retry.
+      const timerAt = (notBefore) => Segments.stamp(j.at, new Date(), notBefore);
       if (p === '/api/timer/start' && M === 'POST') {
-        if (!ud.active) ud.active = { subject: str(j.subject || ud.subjects[0] || 'Study', 60), activity: str(j.activity, 60), note: str(j.note, 1000), start: new Date().toISOString(), accum: 0, paused: false,
-          mode: ['stopwatch', 'pomodoro', 'countdown'].includes(j.mode) ? j.mode : 'stopwatch', targetSec: j.targetSec ? Math.round(numIn(j.targetSec, 60, 86400)) : null, breakSec: 0, pausedAt: null };
-        else if (ud.active.paused) { if (ud.active.pausedAt) ud.active.breakSec += 0; ud.active.start = new Date().toISOString(); ud.active.paused = false; ud.active.pausedAt = null; }
+        if (!ud.active) {
+          const mode = ['stopwatch', 'pomodoro', 'countdown'].includes(j.mode) ? j.mode : 'stopwatch';
+          const started = Segments.applyEvent(null, 'start', timerAt(), { subject: str(j.subject || ud.subjects[0] || 'Study', 60), activity: str(j.activity, 60), note: str(j.note, 1000), mode, targetSec: j.targetSec ? Math.round(numIn(j.targetSec, 60, 86400)) : null });
+          ud.active = started.active;
+        } else if (ud.active.paused) {
+          const raw = j.at ? new Date(j.at) : null;
+          if (raw && !isNaN(+raw) && ud.active.pausedAt && +raw + 1000 < +new Date(ud.active.pausedAt)) return send(res, 409, { error: 'stale timer event' });
+          const resumed = Segments.applyEvent(ud.active, 'resume', timerAt(ud.active.pausedAt));
+          if (resumed.stale) return send(res, 409, { error: 'stale timer event' });
+          ud.active = resumed.active;
+        }
         save(); return send(res, 200, ud.active);
       }
       if (p === '/api/timer/pause' && M === 'POST') {
         if (!ud.active || ud.active.paused) return send(res, 409, { error: 'Timer not running' });
-        ud.active.accum += (Date.now() - new Date(ud.active.start)) / 1000; ud.active.paused = true; ud.active.pausedAt = new Date().toISOString(); save(); return send(res, 200, ud.active);
+        const raw = j.at ? new Date(j.at) : null;
+        if (raw && !isNaN(+raw) && +raw + 1000 < +new Date(ud.active.start)) return send(res, 409, { error: 'stale timer event' });
+        const paused = Segments.applyEvent(ud.active, 'pause', timerAt(ud.active.start));
+        if (paused.stale) return send(res, 409, { error: 'Timer not running' });
+        ud.active = paused.active; save(); return send(res, 200, ud.active);
       }
       // Subject stays paused-only (the client asks you to pause first). Activity may change while
       // running or paused. Pause clock, mode and target are left alone so this is not a new session.
@@ -639,11 +662,14 @@ function createApp(opts = {}) {
       }
       if (p === '/api/timer/stop' && M === 'POST') {
         const a = ud.active; if (!a) return send(res, 409, { error: 'Timer not running' });
-        const secs = a.accum + (a.paused ? 0 : (Date.now() - new Date(a.start)) / 1000);
         if (j.note !== undefined) a.note = str(j.note, 1000); if (j.subject) a.subject = str(j.subject, 60); if (j.activity !== undefined) a.activity = str(j.activity, 60);
+        // While paused, the open interval is already closed: end is that pause, not this request.
+        const at = a.paused ? new Date(a.pausedAt || a.start) : timerAt(a.start);
+        const fin = Segments.finish(a, at);
+        const secs = fin && !fin.stale ? fin.sec : (a.accum || 0);
         let session = null;
-        if (secs >= minSessionSec) { const end = new Date();
-          session = { id: ud.nextId++, subject: a.subject, activity: a.activity || '', note: a.note, start: new Date(+end - secs * 1000).toISOString(), end: end.toISOString(), breakSec: 0, mode: a.mode || 'stopwatch',
+        if (fin && !fin.stale && secs >= minSessionSec && fin.start && fin.end) {
+          session = { id: ud.nextId++, subject: a.subject, activity: a.activity || '', note: a.note, start: fin.start, end: fin.end, breakSec: 0, segments: fin.segments, mode: a.mode || 'stopwatch',
             focus: j.focus ? Math.round(numIn(j.focus, 1, 5)) : null, progress: j.progress ? Math.round(numIn(j.progress, 1, 5)) : null };
           ud.sessions.push(session); ensureSubject(ud, a.subject); ensureActivity(ud, a.activity); }
         if (session) rewardReferral(user); ud.active = null; save(); return send(res, 200, { ok: true, session });
@@ -665,7 +691,15 @@ function createApp(opts = {}) {
       if (m) {
         const i = ud.sessions.findIndex(s => s.id === +m[1]); if (i < 0) return send(res, 404, { error: 'not found' });
         if (M === 'DELETE') { const [gone] = ud.sessions.splice(i, 1); save(); return send(res, 200, { ok: true, removed: gone }); }
-        if (M === 'PUT') { Object.assign(ud.sessions[i], cleanSession({ ...ud.sessions[i], ...j })); ensureSubject(ud, ud.sessions[i].subject); ensureActivity(ud, ud.sessions[i].activity); save(); return send(res, 200, ud.sessions[i]); }
+        if (M === 'PUT') {
+          const prev = ud.sessions[i], next = cleanSession({ ...prev, ...j });
+          // The edit form only has minute precision. A save that did not move start/end keeps the measured segments.
+          // Moving either time replaces them with one interval over the new window.
+          const moved = (j.start !== undefined && Math.abs(+new Date(next.start) - +new Date(prev.start)) >= 60000) || (j.end !== undefined && Math.abs(+new Date(next.end) - +new Date(prev.end)) >= 60000);
+          if (moved) next.segments = [{ start: next.start, end: next.end }];
+          else if (!Array.isArray(j.segments) && Array.isArray(prev.segments) && prev.segments.length) { next.start = new Date(prev.start).toISOString(); next.end = new Date(prev.end).toISOString(); next.segments = prev.segments; }
+          Object.assign(prev, next); ensureSubject(ud, prev.subject); ensureActivity(ud, prev.activity); save(); return send(res, 200, prev);
+        }
         return send(res, 405, { error: 'method' });
       }
       // ---- subjects & activities ----
@@ -802,7 +836,7 @@ function createApp(opts = {}) {
             else if (b.lifetime) subs.lifetime++; // paid: one-time purchase
             else if (b.subscribed) { const pl = b.subscription && b.subscription.plan; subs[pl === 'yearly' ? 'yearly' : pl === 'monthly' ? 'monthly' : 'otherPaid']++; } else if (b.trial) subs.trialing++; else subs.expired++;
             const ss = (store.db.userData[x.id] && store.db.userData[x.id].sessions) || []; let last = 0;
-            for (const s of ss) { const e = Date.parse(s.end || s.start) || 0; if (e > last) last = e; studySec += Math.max(0, ((Date.parse(s.end) || 0) - (Date.parse(s.start) || 0)) / 1000 - (s.breakSec || 0)); }
+            for (const s of ss) { const e = Date.parse(s.end || s.start) || 0; if (e > last) last = e; studySec += stats.secs(s); }
             sessions += ss.length; if (ss.length) studied++;
             if (last) { const a = (now - last) / DAYMS; if (a <= 1) act.d1++; if (a <= 7) act.d7++; if (a <= 30) act.d30++; } }
           const signedIn = new Set(Object.values(store.db.tokens || {}).filter(t => t.exp > now).map(t => t.uid)).size;
