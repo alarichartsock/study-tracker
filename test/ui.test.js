@@ -47,7 +47,7 @@ test('add-session shortcut is in the toolbar with a timer fallback', () => {
   const js = pub('app.js');
   assert.match(js, /Start timer instead/);
   assert.match(js, /function openAdd\(/);
-  assert.match(js, /name="durm"/);
+  assert.match(js, /name: 'durm'/);
 });
 test('goal rings use HTML labels instead of scaled SVG text', () => {
   const js = pub('app.js');
@@ -505,17 +505,18 @@ test('settings subject rows keep the name on the left and the weekly goal with t
   const row = js.slice(start, js.indexOf('<h3>Activities', start));
   assert.match(row, /class="subj-row subj-cfg"/);
   assert.match(row, /<input type="color" class="subj-sw"[^>]*><span class="subj-nm"><span class="subj-nm-t">\$\{esc\(n\)\}<\/span>/);
-  assert.match(row, /<div class="subj-side"><input type="number" class="subj-goal"[^>]*><button class="icon" data-act="subjRename"/);
+  assert.match(row, /<div class="subj-side">\$\{Dur\.fields\(\{ id: 'sg' \+ i, label: 'Weekly goal for ' \+ n[^}]*chg: 'subjGoal'[^}]*\}\)\}<button class="icon" data-act="subjRename"/);
   assert.match(row, /data-act="subjDel"/);
-  assert.match(row, /data-chg="subjGoal"/);
   assert.match(row, /data-chg="subjColor"/);
+  const sideAt = row.indexOf('subj-side'), renameAt = row.indexOf('subjRename');
+  assert.ok(sideAt > row.indexOf('subj-nm') && sideAt < renameAt, 'weekly goal picker sits on the right, with the buttons');
   const block = css.slice(css.indexOf('.subj-row.subj-cfg{'), css.indexOf('.switch{display:flex'));
   assert.match(block, /\.subj-row\.subj-cfg\{[^}]*align-items:center/);
   assert.match(block, /\.subj-row\.subj-cfg>\.subj-nm\{[^}]*flex:1 1 auto[^}]*text-align:left/);
   assert.match(block, /\.subj-row\.subj-cfg \.subj-nm-t\{[^}]*text-overflow:ellipsis/);
   assert.match(block, /\.subj-row\.subj-cfg>\.subj-side\{[^}]*flex:none/);
-  assert.match(block, /\.subj-row\.subj-cfg \.subj-goal\{[^}]*width:120px/);
-  assert.match(block, /@media\(max-width:640px\)\{[\s\S]*\.subj-row\.subj-cfg \.subj-goal\{width:4\.5rem\}/);
+  assert.match(block, /\.subj-row\.subj-cfg \.subj-side \.html-duration-picker-input-controls-wrapper\{[^}]*width:7\.5rem/);
+  assert.match(block, /@media\(max-width:640px\)\{[\s\S]*\.subj-row\.subj-cfg \.subj-side \.html-duration-picker-input-controls-wrapper\{[^}]*width:6\.5rem/);
   const act = js.slice(js.indexOf('<h3>Activities (study types)</h3>'), js.indexOf('<h3>Timer</h3>'));
   assert.match(act, /class="pill"/);
   assert.doesNotMatch(act, /subj-cfg|subj-nm|subj-goal/);
