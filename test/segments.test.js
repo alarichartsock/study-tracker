@@ -190,7 +190,7 @@ test('a client pause stamp survives a reload in the persisted timer mirror', () 
   assert.match(js, /shTimer/);
   assert.match(js, /flushTimerQueue/);
   assert.match(js, /Active intervals/);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v181/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v182/);
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /'\/segments\.js'/);
   const names = ['timerAt', 'timerSlot', 'timerQueue', 'timerQueueSave', 'timerRemember', 'timerRecall'];
   const src = names.map(n => { const s = js.indexOf('function ' + n + '('); const open = js.indexOf('{', s); let d = 0;

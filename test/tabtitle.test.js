@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+const Segments = require('../public/segments.js');
 
 function sliceFn(src, name) {
   const start = src.indexOf('function ' + name + '(');
@@ -24,6 +25,7 @@ const padLine = js.match(/const pad = n => String\(n\)\.padStart\(2, '0'\);/)[0]
 const fmtLine = js.match(/const fmtClock = s => \{ s = Math\.max\(0, Math\.floor\(s\)\); return `\$\{Math\.floor\(s \/ 3600\)\}:\$\{pad\(Math\.floor\(s \/ 60\) % 60\)\}:\$\{pad\(s % 60\)\}`; \};/)[0];
 const titleFns = ['fmtHM', 'tabTitlePrefs', 'titleDayShift', 'activeStudySec', 'savedStudySec', 'todayStudySec', 'titleExtra', 'tabTitleFor', 'syncTabTitle'].map(n => sliceFn(js, n)).join('\n');
 global.TZ = require('../public/tz.js');
+global.Segments = Segments;
 
 function loadTitle() {
   return new Function(`${padLine}\n${fmtLine}\n${titleFns}\nreturn { tabTitleFor, fmtHM, tabTitlePrefs, titleDayShift, activeStudySec, savedStudySec, todayStudySec };`)();
@@ -190,7 +192,7 @@ test('title sync is not tied to the timer view and wakes on visibility, focus, p
   const clock = js.slice(js.indexOf('function tabTitleFor'), js.indexOf('ACT.mode'));
   assert.doesNotMatch(clock, /location\.reload|shTabReload/);
   assert.doesNotMatch(clock, /accentFavicon|favSvg/); // favicon stays on the accent path
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v181/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v182/);
   assert.match(js, /addEventListener\('pageshow', pinIosWash\)/); // mobile Safari wash fix stays
   assert.match(js, /armTabClock\(\); armDayTitle\(\);/);
 });
@@ -228,6 +230,16 @@ test('today total is H:MM, saved sessions for the app day, plus the open timer, 
   assert.equal(api.titleDayShift(undefined), 0);
   const five = sess('2026-11-16T13:00:00.000Z', 900);
   assert.equal(api.todayStudySec([late, five], null, now, s => key(s.start, shift) === key(now, shift)), 900);
+  // two intervals, 26m of active time across a 2h26m wall span (5:01 PM–7:27 PM)
+  const spanStart = '2026-11-16T01:01:00.000Z', spanEnd = '2026-11-16T03:27:00.000Z';
+  const pausedSpan = { subject: 'Chem/Phys', start: spanStart, end: spanEnd, breakSec: 0, segments: [
+    { start: spanStart, end: '2026-11-16T01:17:00.000Z' },
+    { start: '2026-11-16T03:17:00.000Z', end: spanEnd },
+  ] };
+  assert.equal((Date.parse(spanEnd) - Date.parse(spanStart)) / 1000, 2 * 3600 + 26 * 60);
+  assert.equal(Segments.studySec(pausedSpan), 26 * 60);
+  assert.equal(api.savedStudySec(pausedSpan), 26 * 60);
+  assert.equal(api.todayStudySec([pausedSpan], null, now, () => true), 26 * 60);
   assert.equal(api.fmtHM(0), '0:00');
   assert.equal(api.fmtHM(59), '0:00');
   assert.equal(api.fmtHM(125), '0:02');
@@ -277,6 +289,33 @@ test('the title follows session edits and the app-day boundary without waiting f
   S.sessions = [{ start: '2026-11-16T08:40:00.000Z', end: '2026-11-16T09:40:00.000Z', breakSec: 0 }];
   sync(mid, true);
   assert.equal(document.title, '1:00 today — StudyHertz');
+});
+
+test('a two-interval session of 26m over a 2h26m span shows 0:26 today, and a running timer adds only its live time', () => {
+  const now = Date.parse('2026-11-29T04:00:00.000Z'); // 8:00 PM Pacific, after the session
+  const startIso = '2026-11-29T01:01:00.000Z'; // 5:01 PM
+  const endIso = '2026-11-29T03:27:00.000Z'; // 7:27 PM
+  const session = {
+    subject: 'Chem/Phys', start: startIso, end: endIso, breakSec: 0,
+    segments: [
+      { start: startIso, end: '2026-11-29T01:17:00.000Z' },
+      { start: '2026-11-29T03:17:00.000Z', end: endIso },
+    ],
+  };
+  assert.equal((Date.parse(endIso) - Date.parse(startIso)) / 1000, 2 * 3600 + 26 * 60);
+  assert.equal(api.savedStudySec(session), Segments.studySec(session));
+  assert.equal(api.savedStudySec(session), 26 * 60);
+  const document = { title: '' };
+  const S = { active: null, sessions: [session], settings: { timezone: 'America/Los_Angeles', dayStartHour: 0 } };
+  loadSync(document, S, { id: 1 }, 'StudyHertz', 'Land')(now, true);
+  assert.equal(document.title, '0:26 today — StudyHertz');
+  S.active = { accum: 90, paused: false, start: new Date(now - 30 * 1000).toISOString(), subject: 'Chem/Phys' };
+  loadSync(document, S, { id: 1 }, 'StudyHertz', 'Land')(now, true);
+  assert.equal(document.title, '0:02:00 · 0:28 today — StudyHertz');
+  const fmtH = new Function(`${padLine}\n${js.match(/^const fmtH = .*$/m)[0]}\nreturn fmtH;`)();
+  assert.equal(fmtH(26 * 60), '26m');
+  assert.match(js, /const dur = savedStudySec;/);
+  assert.match(sliceFn(js, 'savedStudySec'), /Segments\.studySec\(s\)/);
 });
 
 test('tab title settings render as labeled toggles and persist, including when the field was absent', async t => {
