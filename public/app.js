@@ -22,7 +22,8 @@ const dayShift = () => { const s = S && S.settings; return { h: s ? +s.dayStartH
 const dayKey = d => { const o = dayShift(); return TZ.key(d, utz(), o.h, o.m); };
 const k2d = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
 const addD = (d, n) => { d = new Date(d); d.setDate(d.getDate() + n); return d; };
-const dur = s => (typeof Segments !== 'undefined' ? Segments.studySec(s) : Math.max(0, (new Date(s.end) - new Date(s.start)) / 1000 - (+s.breakSec || 0)));
+// Active study time. Same function as the tab title's today total, which calls Segments.studySec.
+const dur = savedStudySec;
 const fmtH = s => { s = Math.round((s || 0) / 60); const h = Math.floor(s / 60), m = s % 60; return h ? `${h}h ${pad(m)}m` : `${m}m`; };
 // y-axis: nice time ticks (3-5) and compact labels
 const niceT = mx => { const st = [300, 900, 1800, 3600, 7200, 10800, 14400, 21600, 43200, 86400, 172800, 360000, 720000, 1800000, 3600000, 7200000, 18000000]; const s = st.find(x => mx / x <= 4) || Math.ceil(mx / 4 / 3600000) * 3600000, n = Math.max(2, Math.ceil(mx / s - 1e-9)); return { top: s * n, ticks: [...Array(n + 1)].map((_, i) => i * s) }; };
@@ -554,7 +555,14 @@ function activeStudySec(active, now) {
   const live = (now - new Date(active.start).getTime()) / 1000;
   return base + (Number.isFinite(live) ? Math.max(0, live) : 0);
 }
-function savedStudySec(s) { const sec = (new Date(s.end) - new Date(s.start)) / 1000 - (+s.breakSec || 0); return Number.isFinite(sec) ? Math.max(0, sec) : 0; }
+// Closed-session study time. Segments.studySec is the same helper as the Today card, week, goals,
+// streak, calendar and trophies: the sum of active intervals, minus an explicit break. A pause between
+// intervals is not study time. A session from before segments existed is one interval from start to end.
+function savedStudySec(s) {
+  if (typeof Segments !== 'undefined') return Segments.studySec(s);
+  const sec = (new Date(s.end) - new Date(s.start)) / 1000 - (+(s && s.breakSec) || 0);
+  return Number.isFinite(sec) ? Math.max(0, sec) : 0;
+}
 function todayStudySec(sessions, active, now, sameDay) {
   let sum = 0;
   for (const s of sessions || []) if (!sameDay || sameDay(s)) sum += savedStudySec(s);
@@ -572,8 +580,8 @@ function titleExtra(now) {
 }
 // Tab title: the running clock is elapsed study time (or remaining, for a countdown) from timestamps —
 // accum + (now - start) — never a count of ticks. Date.now, not performance.now, so sleep moves it forward.
-// Written on every view. Today's total sits beside it (saved sessions for this app-day, plus the open session)
-// and stays up when the timer is idle. Each piece can be turned off in Settings; all off falls back to the brand.
+// Written on every view. Today's total sits beside it (active time of saved sessions for this app-day,
+// plus the open session) and stays up when the timer is idle. Each piece can be turned off in Settings; all off falls back to the brand.
 function tabTitleFor(active, now, signedIn, brand, landing, extra) {
   if (!signedIn) return landing;
   const x = extra || {}, prefs = tabTitlePrefs(x.prefs);
