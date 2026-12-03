@@ -152,5 +152,5 @@ test('the ring is a persistent stroke driven by one paused frame loop; the clock
   const title = js.slice(js.indexOf('function tabTitleFor'), js.indexOf('function syncTabTitle'));
   assert.doesNotMatch(title, /ringFrame|ringTrack|ringEase/);
   assert.match(css, /\.tring \.ring-fg,\.running \.tring \.ring-fg\{[\s\S]*?transition:none\}/);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v182/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v183/);
 });

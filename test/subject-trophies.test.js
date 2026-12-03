@@ -158,5 +158,5 @@ test('client drops the removed subject\'s trophies on delete and the shell cache
   assert.match(del, /dropSubjectTrophyClient\(n\)/);
   assert.match(del, /await refresh\(\)/);
   assert.match(app, /function dropSubjectTrophyClient/);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v182/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v183/);
 });

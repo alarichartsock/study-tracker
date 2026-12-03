@@ -32,6 +32,28 @@
     return new Date(wall - offsetMin(wall - 864e5, tz) * 60e3); }
   const guess = () => { try { const z = Intl.DateTimeFormat().resolvedOptions().timeZone; return valid(z) ? z : null; } catch { return null; } };
   const list = () => { try { return Intl.supportedValuesOf('timeZone'); } catch { return [DEFAULT, 'UTC']; } };
-  const api = { DEFAULT, valid, parts, key, offsetMin, offsetMs, toUtc, guess, list };
+  const ymd = dt => `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+  // Next study-day start strictly after instant t. The boundary is local midnight plus the day-start
+  // offset, so a 4:30 day start (and a 23- or 25-hour DST day) cuts at that real instant.
+  function nextDayStart(t, tz, h = 0, minute = 0) {
+    const k = key(t, tz, h, minute), [y, mo, d] = k.split('-').map(Number);
+    const at = n => { const dt = new Date(Date.UTC(y, mo - 1, d + n)); return +toUtc(ymd(dt), '00:00', tz) + offsetMs(h, minute); };
+    let b = at(1);
+    if (!(b > +new Date(t))) b = at(2);
+    return b;
+  }
+  // End clock at or before the start clock is the next calendar day, not an invalid range.
+  function resolveSpan(dateKey, startHM, endHM, tz) {
+    const a = toUtc(dateKey, startHM, tz);
+    let b = toUtc(dateKey, endHM, tz), endKey = String(dateKey), rolled = false;
+    if (!(+b > +a)) {
+      const [y, mo, d] = endKey.split('-').map(Number);
+      endKey = ymd(new Date(Date.UTC(y, mo - 1, d + 1)));
+      b = toUtc(endKey, endHM, tz);
+      rolled = +b > +a;
+    }
+    return { start: a, end: b, endKey, rolled };
+  }
+  const api = { DEFAULT, valid, parts, key, offsetMin, offsetMs, toUtc, guess, list, nextDayStart, resolveSpan };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.TZ = api;
 })(typeof self !== 'undefined' ? self : this);

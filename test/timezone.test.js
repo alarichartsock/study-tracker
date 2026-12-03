@@ -52,9 +52,10 @@ test('report: time-of-day buckets use the user zone (spring-forward gap)', () =>
 
 test('goalProgress: week/day windows in the user zone', () => {
   const ud = blankUserData(); ud.settings.timezone = LA; ud.settings.goals = { dailyMin: 60, weeklyMin: 600 };
-  ud.sessions = [{ subject: 'CARS', start: '2026-11-02T07:30:00Z', end: '2026-11-02T08:30:00Z' }]; // Sun Nov 1 11:30 PM PST -> previous week
+  ud.sessions = [{ subject: 'CARS', start: '2026-11-02T07:30:00Z', end: '2026-11-02T08:30:00Z' }]; // Sun Nov 1 11:30 PM–Mon 12:30 AM PST
   const g = analytics.goalProgress(ud, new Date('2026-11-02T20:00:00Z')); // Mon Nov 2 noon LA
-  assert.equal(g.day.done, 0); assert.equal(g.week.done, 0);
+  assert.equal(g.day.done, 1800, 'only the half hour after midnight counts today');
+  assert.equal(g.week.done, 1800, 'Sunday’s half hour stays on the previous week');
   ud.settings.timezone = 'UTC'; const u = analytics.goalProgress(ud, new Date('2026-11-02T20:00:00Z'));
   assert.equal(u.day.done, 3600); assert.equal(u.week.done, 3600);
 });
@@ -66,8 +67,11 @@ test('CSV import reads wall-clock times in the user zone; export adds local date
   const z = csv.csvToSessions('date,start,end,subject\n2026-07-01,09:00,10:00,CARS\n', null, 'Imported', 'Asia/Tokyo'); assert.equal(z.sessions[0].start, '2026-07-01T00:00:00.000Z');
   assert.equal(csv.toDate('2026-07-01T09:00:00Z', '', LA).toISOString(), '2026-07-01T09:00:00.000Z'); // explicit offsets win
   assert.equal(csv.toDate('2026-02-30', '10:00', LA), null);
-  const out = csv.sessionsToCSV([{ subject: 'CARS', note: '', start: '2026-11-04T07:30:00.000Z', end: '2026-11-04T08:30:00.000Z' }], LA).split('\n')[1].split(',');
-  assert.equal(out[0], '2026-11-03'); assert.equal(out[1], '2026-11-04T07:30:00.000Z'); assert.equal(out[6], '2026-11-03 23:30'); assert.equal(out[7], '2026-11-04 00:30'); assert.equal(out[8], LA);
+  const lines = csv.sessionsToCSV([{ subject: 'CARS', note: '', start: '2026-11-04T07:30:00.000Z', end: '2026-11-04T08:30:00.000Z' }], LA).trim().split('\n').slice(1);
+  assert.equal(lines.length, 2, '23:30–00:30 is one row per study day');
+  const a = lines[0].split(','), b = lines[1].split(',');
+  assert.equal(a[0], '2026-11-03'); assert.equal(a[3], '30.0'); assert.equal(a[6], '2026-11-03 23:30'); assert.equal(a[7], '2026-11-04 00:00'); assert.equal(a[8], LA);
+  assert.equal(b[0], '2026-11-04'); assert.equal(b[3], '30.0'); assert.equal(b[6], '2026-11-04 00:00'); assert.equal(b[7], '2026-11-04 00:30');
 });
 
 test('study-mix window starts at midnight in the user zone', () => {
