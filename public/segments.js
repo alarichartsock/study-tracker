@@ -39,6 +39,86 @@
   function sumSeg(segs) { let n = 0; for (const g of segs || []) n += Math.max(0, (new Date(g.end) - new Date(g.start)) / 1000); return n; }
   // Study seconds: active intervals minus an explicit break. One legacy segment matches (end - start) - breakSec.
   function studySec(s) { return Math.max(0, sumSeg(segmentsOf(s)) - (+(s && s.breakSec) || 0)); }
+  // Active study intervals after an explicit break shortens the tail. Pauses are already the gaps
+  // between segments, so they contribute nothing. The pieces sum to studySec.
+  function studyIntervals(s) {
+    let budget = studySec(s) * 1000;
+    const out = [];
+    if (!(budget > 0.5)) return out;
+    for (const g of segmentsOf(s)) {
+      if (!(budget > 0.5)) break;
+      const a = +new Date(g.start), b = +new Date(g.end), len = Math.max(0, b - a);
+      const take = Math.min(len, budget);
+      if (take > 0.5) out.push({
+        start: a, end: a + take,
+        subject: g.subject || (s && s.subject) || '',
+        activity: g.activity || (s && s.activity) || '',
+      });
+      budget -= take;
+    }
+    return out;
+  }
+  // Cut those intervals on study-day boundaries. dayOf(ms) is the day key; boundaryAfter(ms) is the
+  // next study-day start, strictly after ms. One helper so today, week, streaks, charts and export agree.
+  // A session is shown on every day it touches; each day keeps only the active time inside that day.
+  function splitSlices(s, dayOf, boundaryAfter) {
+    const out = [];
+    if (typeof dayOf !== 'function' || typeof boundaryAfter !== 'function') return out;
+    for (const iv of studyIntervals(s)) {
+      let t = iv.start, guard = 0;
+      while (t < iv.end - 0.5 && guard++ < 4000) {
+        let day; try { day = dayOf(t); } catch { break; }
+        let b = +boundaryAfter(t);
+        if (!(b > t)) b = t + 864e5;
+        const cut = Math.min(iv.end, b);
+        if (!(cut > t)) break;
+        out.push({
+          day, start: t, end: cut, sec: (cut - t) / 1000,
+          subject: iv.subject || (s && s.subject) || 'Other',
+          activity: iv.activity || (s && s.activity) || '',
+        });
+        t = cut;
+      }
+    }
+    return out;
+  }
+  function splitByDay(s, dayOf, boundaryAfter) {
+    const by = {};
+    for (const sl of splitSlices(s, dayOf, boundaryAfter)) {
+      const row = by[sl.day] ||= { sec: 0, subjects: {}, start: sl.start, end: sl.end };
+      row.sec += sl.sec;
+      row.start = Math.min(row.start, sl.start);
+      row.end = Math.max(row.end, sl.end);
+      row.subjects[sl.subject] = (row.subjects[sl.subject] || 0) + sl.sec;
+    }
+    return by;
+  }
+  // Active seconds of s whose study time overlaps [fromMs, toMs). The break is already off the tail.
+  function studySecBetween(s, fromMs, toMs) {
+    let n = 0;
+    for (const iv of studyIntervals(s)) {
+      const a = Math.max(iv.start, +fromMs), b = Math.min(iv.end, +toMs);
+      if (b > a) n += (b - a) / 1000;
+    }
+    return n;
+  }
+  // The open timer as a session: closed segments, plus the live run while it is not paused.
+  // Older timers have no segment list; accum is the closed block immediately before `start`.
+  function openSession(active, now) {
+    if (!active) return null;
+    const nowMs = +new Date(now), segs = [];
+    const push = (a, b) => { if (b > a) segs.push({ start: new Date(a).toISOString(), end: new Date(b).toISOString(), subject: active.subject || '', activity: active.activity || '' }); };
+    if (Array.isArray(active.segments)) {
+      for (const g of active.segments) { const c = cleanSeg(g); if (c) segs.push(c); }
+      if (!active.paused && active.start) push(+new Date(active.start), nowMs);
+    } else {
+      const startMs = +new Date(active.start);
+      if (active.accum > 0 && isFinite(startMs)) push(startMs - (+active.accum) * 1000, startMs);
+      else if (active.accum > 0 && !isFinite(startMs)) push(nowMs - (+active.accum) * 1000, nowMs);
+      if (!active.paused && isFinite(startMs)) push(startMs, nowMs);
+    }
+    return { subject: active.subject || '', activity: active.activity || '', breakSec: 0, segments: segs, start: segs[0] && segs[0].start, end: segs.length ? segs[segs.length - 1].end : null };
+  }
   function copyActive(active) {
     const next = { ...active, segments: (active.segments || []).map(g => ({ ...g })) };
     if (!Array.isArray(next.segments)) next.segments = [];
@@ -117,6 +197,6 @@
     if (g) s.segments = [{ start: g.start, end: g.end }];
     return s;
   }
-  const api = { stamp, segmentsOf, sumSeg, studySec, applyEvent, finish, migrateActive, migrateSession, cleanSeg };
+  const api = { stamp, segmentsOf, sumSeg, studySec, studyIntervals, splitSlices, splitByDay, studySecBetween, openSession, applyEvent, finish, migrateActive, migrateSession, cleanSeg };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.Segments = api;
 })(typeof self !== 'undefined' ? self : this);

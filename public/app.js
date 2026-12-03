@@ -81,7 +81,7 @@ const GA = (() => { const last = new Map(), still = () => animLevel() < 1, C = 2
     play() { const els = [...document.querySelectorAll('.goal-ring[data-gk]')]; requestAnimationFrame(() => requestAnimationFrame(() => els.forEach((el, i) => { const k = el.dataset.gk, p = +el.dataset.p, a = still() ? p : last.has(k) ? last.get(k) : 0;
       el.style.setProperty('--gd', i * 70 + 'ms'); set(el, p); count(el, a, p); if (p >= 1 && a < 1 && !still()) el.classList.add('g-new'); last.set(k, p); }))); },
     // every goal ring with a running timer stays live: base (saved) seconds + the active session
-    live() { if (!S.active || !UI.gaBase) return; document.querySelectorAll('.goal-ring[data-gk]').forEach(el => { const k = el.dataset.gk, g = UI.gaBase[k]; if (!g || !g.goal) return; const d = g.done + live(), p = d / g.goal; if (Math.abs(p - +el.dataset.p) < 0.0005) return;
+    live() { if (!S.active || !UI.gaBase) return; if (UI.gaDay && UI.gaDay !== dayKeyNow() && !GA.live.rendering) { GA.live.rendering = true; Promise.resolve(render()).finally(() => { GA.live.rendering = false; }); return; } document.querySelectorAll('.goal-ring[data-gk]').forEach(el => { const k = el.dataset.gk, g = UI.gaBase[k]; if (!g || !g.goal) return; const d = g.done + goalLiveAdd(k), p = d / g.goal; if (Math.abs(p - +el.dataset.p) < 0.0005) return;
       const was = +el.dataset.p; el.dataset.p = p; set(el, p); const t = el.querySelector('.g-pct'); if (t) t.textContent = Math.round(p * 100) + '%'; const dt = el.querySelector('.g-done-t'); if (dt) dt.textContent = fmtH(d).length > 7 ? (d / 3600).toFixed(1) + 'h' : fmtH(d);
       if (p >= 1 && was < 1) { el.dataset.done = ''; el.classList.add('g-new'); } last.set(k, p); }); } }; })();
 document.addEventListener('visibilitychange', () => { document.documentElement.classList.toggle('tab-hidden', document.hidden); if (!document.hidden) cometSync(true); });
@@ -471,6 +471,64 @@ async function load() {
 }
 async function refresh() { settleLogo(); await load(); render(); } // same view, fresh data: keep the poll, don't replay the load-in
 const live = () => { const a = S?.active; return a ? a.accum + (a.paused ? 0 : (Date.now() - new Date(a.start)) / 1000) : 0; };
+// Closed totals come from the server (already split). The open timer is split here, so today's
+// number drops to the post-boundary portion while the clock keeps the whole run.
+function dayKeyNow(now) { return studyDaySpec(S && S.settings, now || Date.now()).day; }
+function sessionDays(s) { const spec = studyDaySpec(S && S.settings, Date.now()); return typeof Segments === 'undefined' ? {} : Segments.splitByDay(s, spec.dayOf, spec.boundaryAfter); }
+function activeParts(now) {
+  now = now || Date.now();
+  if (!S || !S.active || typeof Segments === 'undefined') return {};
+  const spec = studyDaySpec(S.settings, now), open = Segments.openSession(S.active, now);
+  return open ? Segments.splitByDay(open, spec.dayOf, spec.boundaryAfter) : {};
+}
+function closedBetween(from, to) {
+  let n = 0; const by = (ST && ST.byDay) || {};
+  for (const k of Object.keys(by)) { if (from && k < from) continue; if (to && k > to) continue; n += +by[k] || 0; }
+  return n;
+}
+function liveBetween(from, to, now) {
+  let n = 0;
+  for (const [k, row] of Object.entries(activeParts(now))) { if (from && k < from) continue; if (to && k > to) continue; n += row.sec || 0; }
+  return n;
+}
+function weekStartKey(now) { const t = k2d(dayKeyNow(now)); return dk(addD(t, -((t.getDay() + 6) % 7))); }
+function weekEndKey(now) { return dk(addD(k2d(weekStartKey(now)), 6)); }
+function monthStartKey(now) { const t = k2d(dayKeyNow(now)); return dk(new Date(t.getFullYear(), t.getMonth(), 1)); }
+function monthEndKey(now) { const t = k2d(dayKeyNow(now)); return dk(new Date(t.getFullYear(), t.getMonth() + 1, 0)); }
+function liveToday(now) { const k = dayKeyNow(now); return closedBetween(k, k) + liveBetween(k, k, now); }
+function liveWeek(now) { return closedBetween(weekStartKey(now)) + liveBetween(weekStartKey(now), null, now); }
+function liveMonth(now) { return closedBetween(monthStartKey(now)) + liveBetween(monthStartKey(now), null, now); }
+function liveTerm(now) { const term = (S && S.settings && S.settings.term) || {}; if (!term.start || !term.end) return live(); return liveBetween(term.start, term.end, now); }
+function goalLiveAdd(key, now) {
+  if (key === 'day') return liveBetween(dayKeyNow(now), dayKeyNow(now), now);
+  if (key === 'week') return liveBetween(weekStartKey(now), weekEndKey(now), now);
+  if (key === 'month') return liveBetween(monthStartKey(now), monthEndKey(now), now);
+  if (key === 'term') return (S && S.settings && S.settings.term && S.settings.term.start) ? liveTerm(now) : live();
+  return 0;
+}
+function goalSecNow(now) {
+  const k = dayKeyNow(now);
+  if (ST && k === ST.todayKey && ST.goalSec != null) return +ST.goalSec || 0;
+  if (S && S.plan && S.plan[k] != null && S.plan[k] !== '') return +S.plan[k] * 60;
+  const g = (S && S.settings && S.settings.goals) || {}, d = k2d(k), wknd = d.getDay() === 0 || d.getDay() === 6;
+  const min = wknd && g.weekendDailyMin != null && g.weekendDailyMin !== '' ? +g.weekendDailyMin : +(g.dailyMin || 0);
+  return (Number.isFinite(min) ? min : 0) * 60;
+}
+function liveStreak(now) {
+  now = now || Date.now();
+  const by = Object.assign({}, (ST && ST.byDay) || {});
+  for (const [k, row] of Object.entries(activeParts(now))) if (row.sec > 0) by[k] = (by[k] || 0) + row.sec;
+  let cur = 0, d = k2d(dayKeyNow(now));
+  if (!(by[dk(d)] > 0)) d = addD(d, -1);
+  while (by[dk(d)] > 0 && cur < 10000) { cur++; d = addD(d, -1); }
+  return cur;
+}
+function crossKind(keys, day) {
+  if (!keys || keys.length < 2) return '';
+  if (day === keys[0]) return 'next';
+  if (day === keys[keys.length - 1]) return 'prev';
+  return 'mid';
+}
 const VIEWS = {}, AFTER = {}, ACT = {};
 ACT.emailBarSave = async () => { await saveEmail($('ebEmail').value); if (view === 'set') render(); };
 ACT.emailBarLater = () => { try { localStorage['shEmailSnooze' + ME.id] = String(Date.now()); } catch { /* ignore */ } emailBar(); };
@@ -522,10 +580,23 @@ VIEWS.timer = () => {
     <div class="row gap" style="width:min(520px,100%)"><select id="tAct" data-chg="tAct">${opt(S.activities, a?.activity ?? localStorage.activity ?? '', 'Activity (optional)')}</select><input id="tNote" placeholder="Note (optional)" value="${esc(a?.note || '')}"></div>
     <div class="ctrl">${ctrl}<button class="btn xl" data-act="fullscreen" title="Fullscreen focus (F)">⛶</button></div>
   </div>
-  ${statCards([[fmtH(ST.today + live()), 'Today'], [fmtH(ST.week + live()), 'This week'], [ST.streak + (ST.streak === 1 ? ' day' : ' days'), 'Streak'], [Math.round(Math.min(100, ST.goalSec ? (ST.today + live()) / ST.goalSec * 100 : 0)) + '%', 'Daily goal']])}
+  ${statCards([[fmtH(liveToday()), 'Today'], [fmtH(liveWeek()), 'This week'], [liveStreak() + (liveStreak() === 1 ? ' day' : ' days'), 'Streak'], [Math.round(Math.min(100, goalSecNow() ? liveToday() / goalSecNow() * 100 : 0)) + '%', 'Daily goal']])}
   <div class="card"><h3>Today</h3><div class="list">${todayItems() || '<p class="muted small">No sessions yet today. Start the timer!</p>'}</div></div>`;
 };
-const todayItems = () => S.sessions.filter(s => dayKey(s.start) === ST.todayKey).sort((x, y) => y.start.localeCompare(x.start)).map(s => itemHTML(s)).join('');
+// A cross-day session is listed on every study day it touches, with that day's active time
+// (and the full span, with a date when the clock crosses midnight). The arrow says which way it continues.
+const todayItems = () => dayRows(dayKeyNow()).map(r => itemHTML(r.s, false, r)).join('');
+function dayRows(day) {
+  const rows = [];
+  for (const s of S.sessions || []) {
+    const parts = sessionDays(s), keys = Object.keys(parts).filter(k => parts[k].sec > 0).sort();
+    const p = parts[day];
+    if (!p || !(p.sec > 0)) continue;
+    rows.push({ s, sec: p.sec, cross: crossKind(keys, day) });
+  }
+  rows.sort((a, b) => b.s.start.localeCompare(a.s.start));
+  return rows;
+}
 AFTER.timer = () => { try { const n = sessionStorage.getItem('shPendingNote'); if (n != null && $('tNote') && $('tNote').value !== n) $('tNote').value = n; sessionStorage.removeItem('shPendingNote'); } catch { /* ignore */ } tick(); };
 // Ring status. Idle shows the picked subject and activity. A session shows its own, with a Paused prefix.
 function timerLabel(active, subject, activity) {
@@ -547,6 +618,15 @@ function titleDayShift(settings) {
   const m = settings && settings.dayStartMinute != null ? Math.min(59, Math.max(0, +settings.dayStartMinute || 0)) : 0;
   return h + m / 60;
 }
+// Study-day key and the next boundary, from the same day-start setting the server uses.
+function studyDaySpec(settings, now) {
+  const shift = titleDayShift(settings);
+  const minute = settings && settings.dayStartMinute != null ? Math.min(59, Math.max(0, +settings.dayStartMinute || 0)) : Math.round((((shift % 1) + 1) % 1) * 60);
+  const hour = Math.trunc(shift);
+  const zone = (typeof TZ !== 'undefined' && TZ.valid(settings && settings.timezone)) ? settings.timezone : (typeof TZ !== 'undefined' ? TZ.DEFAULT : 'UTC');
+  const dayOf = t => TZ.key(t, zone, hour, minute);
+  return { zone, hour, minute, dayOf, boundaryAfter: t => TZ.nextDayStart(t, zone, hour, minute), day: dayOf(now) };
+}
 // Study seconds on the open session. Paused gaps stay out: accum is frozen at pause and the live segment is added only while running.
 function activeStudySec(active, now) {
   if (!active) return 0;
@@ -563,20 +643,40 @@ function savedStudySec(s) {
   const sec = (new Date(s.end) - new Date(s.start)) / 1000 - (+(s && s.breakSec) || 0);
   return Number.isFinite(sec) ? Math.max(0, sec) : 0;
 }
-function todayStudySec(sessions, active, now, sameDay) {
+// sameDay(session) is the older "whole session if its start is today" check, kept for callers that
+// pass a function. A { dayOf, boundaryAfter, day } spec attributes only the active slice on that day,
+// including a timer that is still running across the boundary.
+function todayStudySec(sessions, active, now, spec) {
+  const exact = spec && typeof spec === 'object' && spec.dayOf && spec.boundaryAfter;
+  const pred = typeof spec === 'function' ? spec : null;
+  const secWhere = (a, b) => {
+    if (!(b > a) || !pred) return (b > a ? (b - a) / 1000 : 0);
+    const on = t => !!pred({ start: new Date(t).toISOString() });
+    const left = on(a), right = on(b - 1);
+    if (left && right) return (b - a) / 1000;
+    if (left === right) return 0;
+    let lo = a, hi = b;
+    while (hi - lo > 1) { const mid = Math.floor((lo + hi) / 2); if (on(mid) === left) lo = mid; else hi = mid; }
+    return (left ? hi - a : b - hi) / 1000;
+  };
+  const add = s => {
+    if (!s) return 0;
+    if (exact) { const row = (typeof Segments !== 'undefined' ? Segments.splitByDay(s, spec.dayOf, spec.boundaryAfter) : {})[spec.day]; return row ? row.sec : 0; }
+    if (!pred) return savedStudySec(s);
+    if (typeof Segments === 'undefined' || !Segments.studyIntervals) return pred(s) ? savedStudySec(s) : 0;
+    let n = 0; for (const iv of Segments.studyIntervals(s)) n += secWhere(iv.start, iv.end); return n;
+  };
   let sum = 0;
-  for (const s of sessions || []) if (!sameDay || sameDay(s)) sum += savedStudySec(s);
-  return sum + activeStudySec(active, now);
+  for (const s of sessions || []) sum += add(s);
+  if (active) sum += add(typeof Segments !== 'undefined' && Segments.openSession ? Segments.openSession(active, now) : null);
+  return sum;
 }
 function titleExtra(now) {
   const settings = (S && S.settings) || {};
   const picked = typeof sel === 'string' ? sel : '';
   const base = { prefs: settings.tabTitle, subject: (S && S.active && S.active.subject) || picked };
-  if (!S || typeof TZ === 'undefined') return { ...base, todaySec: todayStudySec(S && S.sessions, S && S.active, now, () => false) };
-  const shift = titleDayShift(settings);
-  const zone = TZ.valid(settings.timezone) ? settings.timezone : TZ.DEFAULT;
-  const today = TZ.key(now, zone, shift);
-  return { ...base, todaySec: todayStudySec(S.sessions, S.active, now, s => TZ.key(s.start, zone, shift) === today) };
+  if (!S || typeof TZ === 'undefined' || typeof Segments === 'undefined') return { ...base, todaySec: activeStudySec(S && S.active, now) };
+  return { ...base, todaySec: todayStudySec(S.sessions, S.active, now, studyDaySpec(settings, now)) };
 }
 // Tab title: the running clock is elapsed study time (or remaining, for a countdown) from timestamps —
 // accum + (now - start) — never a count of ticks. Date.now, not performance.now, so sleep moves it forward.
@@ -738,8 +838,8 @@ function ringDash(radius, pct) {
 function ringSample(now) {
   const a = S.active, p = UI.pomo;
   const l = a ? a.accum + (a.paused ? 0 : (now - new Date(a.start)) / 1000) : 0;
-  const today = ST.today + l;
-  let mode = 'goal', scale = +ST.goalSec || 0, goalRing = true, shown = l, phase = '';
+  const today = liveToday(now);
+  let mode = 'goal', scale = goalSecNow(now), goalRing = true, shown = l, phase = '';
   if (a && a.targetSec) {
     shown = a.targetSec - l; mode = 'target'; scale = +a.targetSec; goalRing = false;
     phase = a.mode === 'pomodoro' ? `Focus ${p ? p.cycle : 1}/${S.settings.pomodoro.cycles}` : 'Countdown';
@@ -752,7 +852,7 @@ function ringSample(now) {
   const total = mode === 'goal' ? today : mode === 'break' ? scale - shown : l;
   const session = a ? String(a.start) : '';
   const subject = a ? (a.subject || '') : (sel || '');
-  const key = [mode, ST.todayKey || '', session, subject, scale].join('|');
+  const key = [mode, dayKeyNow(now), session, subject, scale].join('|');
   const running = !!(a && !a.paused) || mode === 'break';
   return { now, l, today, shown, phase, goalRing, mode, scale, total, key, running };
 }
@@ -832,8 +932,9 @@ function tick() {
   // Goal ring: ease today's total (gold follows it). Countdown, pomodoro and break ease their own elapsed time.
   const today = goalRing ? tracked : m.today, pct = m.scale > 0 ? tracked / m.scale : 0;
   $('clock').textContent = fmtClock(shown); $('tPhase').textContent = phase; ringApply(pct);
-  const ot = goalRing ? goalOvertime(today, ST.goalSec) : { over: false, extra: 0, arcs: [] };
-  const over = !!(ST.goalSec && today > ST.goalSec);
+  const goalForRing = goalRing ? m.scale : 0;
+  const ot = goalRing ? goalOvertime(today, goalForRing) : { over: false, extra: 0, arcs: [] };
+  const over = !!(goalForRing && today > goalForRing);
   if (tick.wasOver === undefined) tick.wasOver = over;
   const crossed = over && tick.wasOver === false;
   // A smooth cross already drew the arc. The one-shot fill is for a snap across the goal.
@@ -849,9 +950,9 @@ function tick() {
   const act = a ? (a.activity || '') : (localStorage.activity || '');
   $('tSubLbl').textContent = timerLabel(a, a ? a.subject : (sel || ''), act);
   const goalEl = $('tGoalLbl');
-  goalEl.textContent = ST.goalSec ? `${fmtH(today)} of ${fmtH(ST.goalSec)} today` : `${fmtH(today)} today`;
+  goalEl.textContent = goalForRing ? `${fmtH(today)} of ${fmtH(goalForRing)} today` : `${fmtH(today)} today`;
   goalEl.classList.toggle('goal-over', over);
-  if (over) { const mins = Math.round((today - ST.goalSec) / 60); goalEl.title = (mins >= 1 ? fmtH(today - ST.goalSec) + ' over goal' : 'Over goal'); }
+  if (over) { const mins = Math.round((today - goalForRing) / 60); goalEl.title = (mins >= 1 ? fmtH(today - goalForRing) + ' over goal' : 'Over goal'); }
   else goalEl.removeAttribute('title');
   fitRingText();
   if (animLevel() >= 1 && (m.running || ringMot.ease)) ringKick(); else ringHalt();
@@ -921,13 +1022,10 @@ function armDayTitle(now) {
   clearTimeout(armDayTitle.t);
   if (!S || !ME || typeof TZ === 'undefined') return;
   now = now || Date.now();
-  const shiftMs = titleDayShift(S.settings) * 3600e3, zone = utz();
-  const p = TZ.parts(now - shiftMs, zone);
-  const next = new Date(Date.UTC(p.y, p.mo - 1, p.d + 1));
-  const nk = next.getUTCFullYear() + '-' + pad(next.getUTCMonth() + 1) + '-' + pad(next.getUTCDate());
-  let boundary = +TZ.toUtc(nk, '00:00', zone) + shiftMs;
+  const spec = studyDaySpec(S.settings, now);
+  let boundary = spec.boundaryAfter(now);
   if (!(boundary > now + 250)) boundary = now + 60000;
-  armDayTitle.t = setTimeout(() => { syncTabTitle(Date.now(), true); armDayTitle(); }, Math.min(boundary - now + 30, 2147483647));
+  armDayTitle.t = setTimeout(() => { syncTabTitle(Date.now(), true); if (view === 'timer' || view === 'dash' || view === 'cal' || view === 'sess') render(); armDayTitle(); }, Math.min(boundary - now + 30, 2147483647));
 }
 if (tabBus) tabBus.onmessage = () => { if (!document.hidden) return; const n = Date.now(); if (n - tabBus.heard < 200) return; tabBus.heard = n; tick(); };
 document.addEventListener('visibilitychange', () => { wakeTabClock(); });
@@ -1049,23 +1147,30 @@ document.addEventListener('keydown', e => { if (view !== 'timer' || /INPUT|TEXTA
 
 // ================= DASHBOARD =================
 VIEWS.dash = () => {
-  const l = live(), G = ST.goals, t = S.settings.term;
+  const G = ST.goals, t = S.settings.term, todayK = dayKeyNow(), gSec = goalSecNow();
+  const dayClosed = closedBetween(todayK, todayK), dayDone = dayClosed + goalLiveAdd('day');
+  const weekClosed = closedBetween(weekStartKey(), weekEndKey()), weekDone = weekClosed + goalLiveAdd('week');
+  const monthClosed = closedBetween(monthStartKey(), monthEndKey()), monthDone = monthClosed + goalLiveAdd('month');
+  const termDone = G.term ? G.term.done + goalLiveAdd('term') : 0;
   const ringH = sec => { const t = fmtH(sec), m = Math.round(sec / 60); if (sec >= 3600 && m % 60 === 0) return Math.round(m / 60) + 'h'; return t.length > 7 ? (sec / 3600).toFixed(sec >= 360000 ? 0 : 1) + 'h' : t; };
   const goalTile = (lbl, g, extra = '', key = lbl) => { if (!g) return ''; const pct = g.goal ? g.done / g.goal : 0, from = GA.from(key, pct), run = S.active && !S.active.paused, c = 2 * Math.PI * 84;
     return `<div class="center"><div class="goal-ring"${tip(lbl + " goal \u00b7 " + fmtH(g.done) + " of " + fmtH(g.goal) + " (" + Math.round(pct * 100) + "%)")} data-gk="${esc(key)}" data-p="${pct}"${pct >= 1 ? ' data-done' : ''}${run ? ' data-run' : ''}><svg viewBox="0 0 200 200" class="ring">${ring(84, from)}${run ? `<g class="g-comet"><circle class="g-tail" cx="100" cy="100" r="84" style="stroke-dasharray:60 ${2 * Math.PI * 84 - 60};stroke-dashoffset:60"/><circle cx="100" cy="100" r="84" style="stroke-dasharray:30 ${2 * Math.PI * 84 - 30}"/></g>` : ''}</svg><svg class="g-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg><div class="ring-center"><b class="g-pct">${Math.round(from * 100)}%</b><span class="g-sub"><span class="g-done-t">${ringH(g.done)}</span><span>of ${ringH(g.goal)}</span></span></div></div><b>${lbl}</b><div class="muted small">${extra}</div></div>`; };
   const paceTxt = g => g ? (g.remainingSec <= 0 ? 'Goal reached 🎉' : `need ${fmtH(g.perDaySec)}/day for ${g.daysLeft}d · forecast ${fmtH(g.forecastSec)}${g.onTrack ? ' ✓' : ''}`) : '';
   const exams = S.exams.filter(e => e.scheduled || daysUntil(e.date) >= 0).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4);
-  const week = [...Array(7)].map((_, i) => addD(k2d(ST.todayKey), i - 6)), subjGoals = Object.entries(G.subjects || {});
-  return `${statCards([[fmtH(ST.today + l), 'Today'], [fmtH(ST.week + l), 'This week'], [fmtH(ST.month + l), 'This month'], [`${ST.streak}d <small class="muted">best ${ST.bestStreak}d</small>`, 'Streak']])}
-  <div class="card"><h3>Goals</h3><div class="goalgrid">${goalTile('Today', (UI.gaBase = { day: G.day.goal ? { done: G.day.done, goal: G.day.goal } : null, week: G.week, month: G.month, term: G.term }).day && { done: G.day.done + l, goal: G.day.goal }, G.day.goal ? `${fmtH(Math.max(0, G.day.goal - G.day.done - l))} to go` : 'Set a daily goal in Settings', 'day')}
-    ${goalTile('This week', G.week && { ...G.week, done: G.week.done + l }, paceTxt(G.week), 'week')}${goalTile('This month', G.month && { ...G.month, done: G.month.done + l }, paceTxt(G.month), 'month')}${goalTile(esc(t.name || 'Term'), G.term && { ...G.term, done: G.term.done + l }, paceTxt(G.term), 'term')}</div>
+  const week = [...Array(7)].map((_, i) => addD(k2d(todayK), i - 6)), subjGoals = Object.entries(G.subjects || {});
+  const parts = activeParts(), streakNow = liveStreak();
+  UI.gaDay = todayK;
+  UI.gaBase = { day: gSec ? { done: dayClosed, goal: gSec } : null, week: G.week && { ...G.week, done: weekClosed }, month: G.month && { ...G.month, done: monthClosed }, term: G.term && { ...G.term, done: G.term.done } };
+  return `${statCards([[fmtH(liveToday()), 'Today'], [fmtH(liveWeek()), 'This week'], [fmtH(liveMonth()), 'This month'], [`${streakNow}d <small class="muted">best ${Math.max(ST.bestStreak, streakNow)}d</small>`, 'Streak']])}
+  <div class="card"><h3>Goals</h3><div class="goalgrid">${goalTile('Today', gSec ? { done: dayDone, goal: gSec } : null, gSec ? `${fmtH(Math.max(0, gSec - dayDone))} to go` : 'Set a daily goal in Settings', 'day')}
+    ${goalTile('This week', G.week && { ...G.week, done: weekDone }, paceTxt(G.week), 'week')}${goalTile('This month', G.month && { ...G.month, done: monthDone }, paceTxt(G.month), 'month')}${goalTile(esc(t.name || 'Term'), G.term && { ...G.term, done: termDone }, paceTxt(G.term), 'term')}</div>
     ${!G.week && !G.month ? '<p class="muted small">Add weekly, monthly or term goals in Settings to see pace and forecasts.</p>' : ''}</div>
   ${isMcat() ? pxHomeCard() : gpxHomeCard()}
   ${todoCard()}
   <div class="grid2">
     <div class="card"><h3>Upcoming exams</h3>${exams.map(e => { const d = daysUntil(e.date); return `<div class="subj-row"><span>${esc(e.name)} <small class="muted">${fmtDate(k2d(e.date), { weekday: 'short', month: 'short', day: 'numeric' })}</small></span><b>${e.scheduled && d < 0 ? 'Scheduled' : d === 0 ? 'Today' : d + ' days'}</b></div>`; }).join('') || '<p class="muted small">No exams yet. <a href="#" class="link" data-act="goto" data-v="plan">Add your MCAT date</a></p>'}
 </div>
-    <div class="card"><h3>Last 7 days</h3>${(() => { const vals = week.map(d => (ST.byDay[dk(d)] || 0) + (dk(d) === ST.todayKey ? l : 0)), mx = Math.max(ST.goalSec || 0, 3600, ...vals); return `<div class="week7">${week.map((d, i) => { const v = vals[i], m = medalOf(v); return `<div class="w7-row${dk(d) === ST.todayKey ? ' today' : ''}"${tip(fmtDate(d, { weekday: 'short', month: 'short', day: 'numeric' }) + ' \u00b7 ' + fmtH(v) + (m ? ' \u00b7 ' + m + ' medal' : '') + (ST.goalSec ? ' \u00b7 ' + Math.round(v / ST.goalSec * 100) + '% of goal' : ''))}><span class="w7-lbl">${fmtDate(d, { weekday: 'short', day: 'numeric' })}</span><div class="w7-track">${v > 0 ? `<i style="width:max(6px,${(v / mx * 100).toFixed(1)}%)"></i>` : ''}</div><span class="w7-medal">${m ? `<span class="medal m-${m}"></span>` : ''}</span><b class="w7-val${v ? '' : ' muted'}">${fmtH(v)}</b></div>`; }).join('')}</div>`; })()}</div>
+    <div class="card"><h3>Last 7 days</h3>${(() => { const vals = week.map(d => (ST.byDay[dk(d)] || 0) + ((parts[dk(d)] || {}).sec || 0)), mx = Math.max(gSec || 0, 3600, ...vals); return `<div class="week7">${week.map((d, i) => { const v = vals[i], m = medalOf(v); return `<div class="w7-row${dk(d) === todayK ? ' today' : ''}"${tip(fmtDate(d, { weekday: 'short', month: 'short', day: 'numeric' }) + ' \u00b7 ' + fmtH(v) + (m ? ' \u00b7 ' + m + ' medal' : '') + (gSec ? ' \u00b7 ' + Math.round(v / gSec * 100) + '% of goal' : ''))}><span class="w7-lbl">${fmtDate(d, { weekday: 'short', day: 'numeric' })}</span><div class="w7-track">${v > 0 ? `<i style="width:max(6px,${(v / mx * 100).toFixed(1)}%)"></i>` : ''}</div><span class="w7-medal">${m ? `<span class="medal m-${m}"></span>` : ''}</span><b class="w7-val${v ? '' : ' muted'}">${fmtH(v)}</b></div>`; }).join('')}</div>`; })()}</div>
   </div>
   ${subjGoals.length ? `<div class="card"><h3>Weekly subject goals</h3>${subjGoals.map(([k, g]) => `<div class="sbar"${tip(k + ' \u00b7 ' + fmtH(g.done) + ' of ' + fmtH(g.goal) + ' this week (' + Math.round(g.done / g.goal * 100) + '%)')}><div class="row"><span><span class="dot" style="background:${color(k)}"></span> ${esc(k)}</span><b>${fmtH(g.done)} / ${fmtH(g.goal)}</b></div><div class="bar"><i style="width:${Math.min(100, g.done / g.goal * 100)}%;background:${color(k)}"></i></div></div>`).join('')}</div>` : ''}
   <div class="card"><h3>Last 14 days</h3><div class="chart">${stackChart()}</div><div class="legend">${legend()}</div></div>
@@ -1074,7 +1179,7 @@ VIEWS.dash = () => {
 };
 AFTER.dash = () => { GA.play(); cometSync(); const h = $('heatS'); if (h) h.scrollLeft = 1e5; todoFit(); requestAnimationFrame(todoFit); };
 function stackChart() {
-  const days = [...Array(14)].map((_, i) => addD(k2d(ST.todayKey), i - 13)), bd = ST.byDaySubject, subs = new Set();
+  const days = [...Array(14)].map((_, i) => addD(k2d(dayKeyNow()), i - 13)), bd = ST.byDaySubject, subs = new Set();
   days.forEach(d => Object.keys(bd[dk(d)] || {}).forEach(s => subs.add(s)));
   const order = [...S.subjects.filter(s => subs.has(s)), ...[...subs].filter(s => !S.subjects.includes(s))];
   const tot = d => Object.values(bd[dk(d)] || {}).reduce((a, b) => a + b, 0), Y = niceT(Math.max(ST.goalSec, 3600, ...days.map(tot))), max = Y.top, W = 700, H = 200, top = 10, bot = 22, bw = W / 14;
@@ -1085,7 +1190,7 @@ function stackChart() {
 const legend = () => (legend.order || []).map(s => `<span><i class="dot" style="background:${color(s)}"></i>${esc(s)}</span>`).join('') + (ST.goalSec ? '<span>- - daily goal</span>' : '');
 const MEDAL_COLORS = { bronze: '#cd7f32', silver: '#c0c0c0', gold: '#f5c518', platinum: '#a6e3ff' };
 function heatmap(byDay) {
-  const c = 12, g = 3, end = k2d(ST.todayKey), start = addD(end, -52 * 7 - ((end.getDay() + 6) % 7)), goal = ST.goals.day.goal || 4 * 3600;
+  const c = 12, g = 3, end = k2d(dayKeyNow()), start = addD(end, -52 * 7 - ((end.getDay() + 6) % 7)), goal = ST.goals.day.goal || 4 * 3600;
   const weeks = Math.ceil(((end - start) / DAY + 1) / 7); const SW = 30 + weeks * (c + g); let out = `<svg width="${SW}" height="${20 + 7 * (c + g)}">`, lastM = -1;
   ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].forEach((t, i) => t && (out += `<text x="0" y="${20 + i * (c + g) + c / 2}" dominant-baseline="central" class="dow">${t}</text>`));
   for (let d = new Date(start), i = 0; d <= end; d = addD(d, 1), i++) {
@@ -1098,25 +1203,55 @@ function heatmap(byDay) {
 ACT.taskDone = async b => { const id = b.dataset.id, done = b.checked; await api('/api/tasks/' + id, 'PUT', { done }); if (done) toast('Nice! Task done', 'Undo', async () => { await api('/api/tasks/' + id, 'PUT', { done: false }); refresh(); }); refresh(); };
 
 // ================= SESSIONS =================
-function itemHTML(s, selectable) {
+function fmtSpan(s) {
+  if (!s || !s.start || !s.end) return '';
+  if (ik(s.start) === ik(s.end)) return fmtTime(s.start) + '–' + fmtTime(s.end);
+  const d = t => fmtInst(t, { month: 'short', day: 'numeric' });
+  return d(s.start) + ' ' + fmtTime(s.start) + '–' + d(s.end) + ' ' + fmtTime(s.end);
+}
+function crossNote(kind) { return kind === 'next' ? ' · → next day' : kind === 'prev' ? ' · ← previous day' : kind === 'mid' ? ' · → spans days' : ''; }
+function itemHTML(s, selectable, opt) {
+  opt = opt || {};
   const m = [s.activity, s.note].filter(Boolean).map(esc).join(' · ');
+  const full = dur(s), sec = opt.sec != null ? opt.sec : full, partial = opt.sec != null && Math.abs(sec - full) > 1;
   return `<div class="item ${UI.selected.has(s.id) ? 'sel' : ''}" data-act="edit" data-id="${s.id}">${selectable ? `<input type="checkbox" class="chk" data-act="selOne" data-id="${s.id}" ${UI.selected.has(s.id) ? 'checked' : ''}>` : ''}<span class="dot" style="background:${color(s.subject)}"></span>
-    <div class="grow"><div>${esc(s.subject)} ${s.focus ? `<small class="muted">focus ${'★'.repeat(s.focus)}</small>` : ''}</div><div class="n">${fmtTime(s.start)}–${fmtTime(s.end)}${s.segments && s.segments.length > 1 ? ` · ${s.segments.length} intervals` : ''}${s.breakSec ? ` · ${fmtH(s.breakSec)} break` : ''}${m ? ' · ' + m : ''}</div></div><div class="t">${fmtH(dur(s))}</div></div>`;
+    <div class="grow"><div>${esc(s.subject)} ${s.focus ? `<small class="muted">focus ${'★'.repeat(s.focus)}</small>` : ''}</div><div class="n">${fmtSpan(s)}${crossNote(opt.cross)}${s.segments && s.segments.length > 1 ? ` · ${s.segments.length} intervals` : ''}${s.breakSec ? ` · ${fmtH(s.breakSec)} break` : ''}${m ? ' · ' + m : ''}</div></div><div class="t">${partial ? fmtH(sec) + ' of ' + fmtH(full) : fmtH(full)}</div></div>`;
 }
 const F = { subj: '', act: '', from: '', to: '', q: '' };
 function filtered() { const q = F.q.toLowerCase();
-  return S.sessions.filter(s => (!F.subj || s.subject === F.subj) && (!F.act || (s.activity || '') === F.act) && (!F.from || dayKey(s.start) >= F.from) && (!F.to || dayKey(s.start) <= F.to) && (!q || `${s.note} ${s.subject} ${s.activity}`.toLowerCase().includes(q))).sort((a, b) => b.start.localeCompare(a.start)); }
+  return S.sessions.filter(s => {
+    if (F.subj && s.subject !== F.subj) return false;
+    if (F.act && (s.activity || '') !== F.act) return false;
+    if (q && !`${s.note} ${s.subject} ${s.activity}`.toLowerCase().includes(q)) return false;
+    if (!F.from && !F.to) return true;
+    const parts = sessionDays(s), keys = Object.keys(parts).filter(k => parts[k].sec > 0);
+    return (keys.length ? keys : [dayKey(s.start)]).some(k => (!F.from || k >= F.from) && (!F.to || k <= F.to));
+  }).sort((a, b) => b.start.localeCompare(a.start)); }
 VIEWS.sess = () => `<div class="card filters" style="grid-template-columns:1fr 1fr 1fr 1fr 1.3fr">
     <select data-chg="filt" data-k="subj">${opt(S.subjects, F.subj, 'All subjects')}</select><select data-chg="filt" data-k="act">${opt(S.activities, F.act, 'All activities')}</select>
     <input type="date" value="${F.from}" data-chg="filt" data-k="from"><input type="date" value="${F.to}" data-chg="filt" data-k="to"><input placeholder="Search notes" value="${esc(F.q)}" data-inp="filtQ"></div>
   <div class="row"><span class="muted small grow" id="histSum"></span><div class="tabs"><button data-act="layout" data-l="list" class="${UI.layout === 'list' ? 'on' : ''}">List</button><button data-act="layout" data-l="table" class="${UI.layout === 'table' ? 'on' : ''}">Table</button></div>
     <button class="btn" data-act="selAll">Select all</button><button class="btn primary" data-act="add">+ Add</button></div><div id="histList"></div><div id="bulk"></div>`;
 AFTER.sess = () => renderList();
+function historyRows(list) {
+  const rows = [];
+  for (const s of list) {
+    const parts = sessionDays(s), all = Object.keys(parts).filter(k => parts[k].sec > 0).sort();
+    let keys = all.slice();
+    if (F.from) keys = keys.filter(k => k >= F.from);
+    if (F.to) keys = keys.filter(k => k <= F.to);
+    if (!keys.length) keys = [dayKey(s.start)];
+    for (const k of keys) rows.push({ s, k, sec: parts[k] ? parts[k].sec : dur(s), cross: crossKind(all, k) });
+  }
+  rows.sort((a, b) => b.k.localeCompare(a.k) || b.s.start.localeCompare(a.s.start));
+  return rows;
+}
 function renderList() {
-  const list = filtered(); $('histSum').textContent = `${list.length} sessions · ${fmtH(list.reduce((a, s) => a + dur(s), 0))}`;
+  const list = filtered(), rows = historyRows(list.slice(0, 500));
+  $('histSum').textContent = `${list.length} sessions · ${fmtH(rows.reduce((a, r) => a + r.sec, 0))}`;
   let html = '';
-  if (UI.layout === 'table') html = `<div class="card scroll"><table class="tbl"><tr><th></th><th>Date</th><th>Time</th><th>Subject</th><th>Activity</th><th class="num">Duration</th><th class="num">Break</th><th>Focus</th><th>Note</th></tr>${list.slice(0, 1000).map(s => `<tr><td><input type="checkbox" class="chk" data-act="selOne" data-id="${s.id}" ${UI.selected.has(s.id) ? 'checked' : ''}></td><td class="nowrap"><a href="#" class="link" data-act="edit" data-id="${s.id}">${fmtInst(s.start, { month: 'short', day: 'numeric', year: '2-digit' })}</a></td><td class="nowrap">${fmtTime(s.start)}–${fmtTime(s.end)}</td><td><span class="dot" style="background:${color(s.subject)}"></span> ${esc(s.subject)}</td><td>${esc(s.activity)}</td><td class="num">${fmtH(dur(s))}</td><td class="num">${s.breakSec ? fmtH(s.breakSec) : ''}</td><td>${s.focus ? '★'.repeat(s.focus) : ''}</td><td>${esc(s.note)}</td></tr>`).join('')}</table></div>`;
-  else { let last = ''; for (const s of list.slice(0, 500)) { const k = dayKey(s.start); if (k !== last) { last = k; const tot = list.filter(x => dayKey(x.start) === k).reduce((a, x) => a + dur(x), 0), m = medalOf(tot); html += `<div class="day"><span>${fmtDate(k2d(k), { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}</span><span>${m ? `<span class="medal m-${m}"></span> ` : ''}${fmtH(tot)}</span></div>`; } html += itemHTML(s, true); } }
+  if (UI.layout === 'table') html = `<div class="card scroll"><table class="tbl"><tr><th></th><th>Date</th><th>Time</th><th>Subject</th><th>Activity</th><th class="num">Duration</th><th class="num">Break</th><th>Focus</th><th>Note</th></tr>${list.slice(0, 1000).map(s => { const span = ik(s.start) === ik(s.end) ? fmtInst(s.start, { month: 'short', day: 'numeric', year: '2-digit' }) : fmtInst(s.start, { month: 'short', day: 'numeric' }) + '–' + fmtInst(s.end, { month: 'short', day: 'numeric' }); return `<tr><td><input type="checkbox" class="chk" data-act="selOne" data-id="${s.id}" ${UI.selected.has(s.id) ? 'checked' : ''}></td><td class="nowrap"><a href="#" class="link" data-act="edit" data-id="${s.id}">${span}</a></td><td class="nowrap">${fmtSpan(s)}</td><td><span class="dot" style="background:${color(s.subject)}"></span> ${esc(s.subject)}</td><td>${esc(s.activity)}</td><td class="num">${fmtH(dur(s))}</td><td class="num">${s.breakSec ? fmtH(s.breakSec) : ''}</td><td>${s.focus ? '★'.repeat(s.focus) : ''}</td><td>${esc(s.note)}</td></tr>`; }).join('')}</table></div>`;
+  else { let last = ''; for (const r of rows) { if (r.k !== last) { last = r.k; const tot = rows.filter(x => x.k === r.k).reduce((a, x) => a + x.sec, 0), m = medalOf(tot); html += `<div class="day"><span>${fmtDate(k2d(r.k), { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}</span><span>${m ? `<span class="medal m-${m}"></span> ` : ''}${fmtH(tot)}</span></div>`; } html += itemHTML(r.s, true, r); } }
   $('histList').innerHTML = html || '<p class="muted">No sessions match.</p>';
   $('bulk').innerHTML = UI.selected.size ? `<div class="bulkbar"><b>${UI.selected.size} selected</b><select id="bSubj">${opt(S.subjects, '', 'Set subject…')}</select><select id="bAct">${opt(S.activities, '', 'Set activity…')}</select><button class="btn" data-act="bulkUpd">Apply</button><button class="btn danger" data-act="bulkDel">Delete</button><button class="btn" data-act="selNone">Clear</button></div>` : '';
 }
@@ -1131,16 +1266,23 @@ ACT.bulkUpd = async () => { const set = {}; if ($('bSubj').value) set.subject = 
 ACT.bulkDel = async () => { if (!confirm(`Delete ${UI.selected.size} sessions?`)) return; const r = await api('/api/sessions/bulk', 'POST', { ids: [...UI.selected], action: 'delete' }); UI.selected.clear(); await refresh(); undoToast(`Deleted ${r.deleted} sessions`, r.removed); };
 function undoToast(msg, removed) { toast(msg, 'Undo', async () => { await api('/api/sessions/bulk', 'POST', { action: 'restore', sessions: removed }); toast('Restored'); refresh(); }); }
 function openAdd() { if (!S) return; editSession(null); }
+function spanOfForm(f) { return TZ.resolveSpan(f.date.value, f.start.value, f.end.value, utz()); }
+function syncEndNote(f) {
+  const n = f.querySelector('#endDayNote'); if (!n || !f.date.value || !f.start.value || !f.end.value) return;
+  const r = spanOfForm(f);
+  n.textContent = r.rolled ? 'Ends ' + fmtDate(k2d(r.endKey), { weekday: 'short', month: 'short', day: 'numeric' }) + ' — an earlier end time is the next day' : '';
+}
 function wireSessionTimes(f, editing) {
   const box = f.querySelector('[data-hm=durm]'); if (!box) return;
   let lock = false;
   const pull = () => { if (lock) return; const mins = Dur.read(box); if (!(mins >= 1)) return; lock = true;
     if (editing) { const a = wallToUtc(f.date.value, f.start.value); f.end.value = wallHM(new Date(+a + mins * 6e4)); }
-    else { const e = wallToUtc(f.date.value, f.end.value); f.start.value = wallHM(new Date(+e - mins * 6e4)); }
-    lock = false; };
-  const push = () => { if (lock) return; lock = true; const a = wallToUtc(f.date.value, f.start.value); let b = wallToUtc(f.date.value, f.end.value); if (b <= a) b = wallToUtc(dk(addD(k2d(f.date.value), 1)), f.end.value);
-    Dur.write(box, Math.max(1, Math.round((b - a) / 6e4))); lock = false; };
-  box.addEventListener('input', pull); f.start.addEventListener('input', push); f.end.addEventListener('input', push);
+    else { const e = spanOfForm(f).end; f.start.value = wallHM(new Date(+e - mins * 6e4)); }
+    syncEndNote(f); lock = false; };
+  const push = () => { if (lock) return; lock = true; const r = spanOfForm(f);
+    Dur.write(box, Math.max(1, Math.round((+r.end - +r.start) / 6e4))); syncEndNote(f); lock = false; };
+  box.addEventListener('input', pull); f.start.addEventListener('input', push); f.end.addEventListener('input', push); f.date.addEventListener('input', push);
+  syncEndNote(f);
 }
 ACT.add = () => openAdd();
 $('addBtn').onclick = () => openAdd();
@@ -1152,7 +1294,8 @@ function segmentRows(s) {
   return `<div class="seg-list"><span class="muted small">Active intervals</span><ul>${segs.map(g => {
     const sec = Math.max(0, (new Date(g.end) - new Date(g.start)) / 1000);
     const sub = g.subject && g.subject !== s.subject ? ' · ' + esc(g.subject) : '';
-    return `<li><span>${fmtTime(g.start)}\u2013${fmtTime(g.end)}${sub}</span><span class="muted">${fmtH(sec)}</span></li>`;
+    const when = ik(g.start) === ik(g.end) ? fmtTime(g.start) + '\u2013' + fmtTime(g.end) : fmtInst(g.start, { month: 'short', day: 'numeric' }) + ' ' + fmtTime(g.start) + '\u2013' + fmtInst(g.end, { month: 'short', day: 'numeric' }) + ' ' + fmtTime(g.end);
+    return `<li><span>${when}${sub}</span><span class="muted">${fmtH(sec)}</span></li>`;
   }).join('')}</ul>${segs.length > 1 ? '<p class="muted small">Changing the start or end replaces these with one interval.</p>' : ''}</div>`;
 }
 function editSession(s, preset = {}) {
@@ -1162,6 +1305,7 @@ function editSession(s, preset = {}) {
     <div class="row"><div><label>Subject</label><select name="subject">${opt(S.subjects, s ? s.subject : sel)}</select></div><div><label>Activity</label><select name="activity">${opt(S.activities, s ? s.activity || '' : localStorage.activity || '', '—')}</select></div></div>
     <label>Date</label><input type="date" name="date" value="${ik(st)}" required>
     <div class="row sess-times"><div><label>Start</label><input type="time" name="start" value="${wallHM(st)}" required></div><div><label>End</label><input type="time" name="end" value="${wallHM(en)}" required></div><div><label for="brk">Break</label>${Dur.fields({ id: 'brk', label: 'Break', minutes: brkMin, maxMin: 1440 })}</div></div>
+    <p class="muted small" id="endDayNote"></p>
     ${s ? segmentRows(s) : ''}
     <div class="row"><div><label for="durm">Duration</label>${Dur.fields({ id: 'durm', name: 'durm', label: 'Duration', minutes: durMin, minMin: 1, maxMin: 1440 })}</div></div>
     ${!s ? `<div class="row wrap gap small">Quick (ending now): ${q.map(m => `<button type="button" class="chip" data-dact="quick" data-m="${m}">${Dur.short(m)}</button>`).join('')}</div>` : ''}
@@ -1170,7 +1314,8 @@ function editSession(s, preset = {}) {
     <div class="row">${s ? '<button class="btn danger" value="del" formnovalidate>Delete</button>' : ''}${!s ? '<button type="button" class="link" data-dact="toTimer">Start timer instead</button>' : ''}<span class="sp"></span><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="save">Save</button></div>`,
   async (v, f) => {
     if (v === 'del') { const r = await api('/api/sessions/' + s.id, 'DELETE'); await refresh(); return undoToast('Session deleted', [r.removed]); }
-    const a = wallToUtc(f.date.value, f.start.value); let b = wallToUtc(f.date.value, f.end.value); if (b <= a) b = wallToUtc(dk(addD(k2d(f.date.value), 1)), f.end.value);
+    const span = spanOfForm(f); if (!(+span.end > +span.start)) return toast('Could not read that end time');
+    const a = span.start, b = span.end;
     const brk = Dur.read(f.querySelector('[data-hm=brk]')) || 0;
     const body = { subject: f.subject.value, activity: f.activity.value, note: f.note.value, start: a.toISOString(), end: b.toISOString(), breakSec: brk * 60, focus: +f.focus.value || null, progress: +f.progress.value || null };
     if (!s) localStorage.activity = body.activity; await api(s ? '/api/sessions/' + s.id : '/api/sessions', s ? 'PUT' : 'POST', body); if (!s) track('study_session_log', { duration_min: Math.round(dur(body) / 60), subject: subjParam(body.subject), source: 'manual' }); toast('Saved'); refresh(); checkAchievements();
@@ -1187,7 +1332,7 @@ VIEWS.cal = () => {
   for (let i = 0; i < 42; i++) { const d = addD(start, i), k = dk(d), v = ST.byDay[k] || 0, plan = S.plan[k], md = medalOf(v), ex = S.exams.filter(e => e.date === k), tk = S.tasks.filter(t => t.due === k && !t.done);
     if (d.getMonth() === m - 1) { mTot += v; mPlan += plan != null ? plan * 60 : 0; }
     const goal = plan != null ? plan * 60 : ST.goals.day.goal;
-    cells += `<div class="cday ${d.getMonth() !== m - 1 ? 'out' : ''} ${k === ST.todayKey ? 'today' : ''}" data-act="calDay" data-k="${k}"${tip(fmtDate(d, { weekday: 'short', month: 'short', day: 'numeric' }) + ' \u00b7 ' + (v ? fmtH(v) : 'no study') + (goal ? ' \u00b7 ' + Math.round(v / goal * 100) + '% of goal' : ''), false)}><div class="row" style="margin:0;justify-content:space-between"><b>${d.getDate()}</b>${md ? `<span class="medal m-${md}"></span>` : ''}</div>
+    cells += `<div class="cday ${d.getMonth() !== m - 1 ? 'out' : ''} ${k === dayKeyNow() ? 'today' : ''}" data-act="calDay" data-k="${k}"${tip(fmtDate(d, { weekday: 'short', month: 'short', day: 'numeric' }) + ' \u00b7 ' + (v ? fmtH(v) : 'no study') + (goal ? ' \u00b7 ' + Math.round(v / goal * 100) + '% of goal' : ''), false)}><div class="row" style="margin:0;justify-content:space-between"><b>${d.getDate()}</b>${md ? `<span class="medal m-${md}"></span>` : ''}</div>
       ${v ? `<span>${fmtH(v)}</span>` : ''}${plan != null ? `<span class="muted tx">plan ${fmtH(plan * 60)}</span>` : ''}${ex.map(e => `<span class="ex tx">📝 ${esc(e.name)}</span>`).join('')}${tk.slice(0, 2).map(t => `<span class="tk tx"><i class="tk-box"></i>${esc(t.title)}</span>`).join('')}${tk.length > 2 ? `<span class="muted tx">+${tk.length - 2} more</span>` : ''}${tk.length ? `<span class="tk-dot" aria-label="${tk.length} to-do"></span>` : ''}
       ${goal ? `<div class="bar"><i style="width:${Math.min(100, v / goal * 100)}%;background:var(--acc)"></i></div>` : ''}</div>`; }
   return `<div class="card"><div class="row" style="margin:0 0 12px"><button class="btn" data-act="calNav" data-d="-1">‹</button><h3 class="grow center" style="margin:0">${first.toLocaleDateString(LOC(), { month: 'long', year: 'numeric' })}</h3><button class="btn" data-act="calNav" data-d="0">Today</button><button class="btn" data-act="calNav" data-d="1">›</button></div>
@@ -1198,10 +1343,10 @@ let calChanged = false;
 let calPending = null;
 dialog.acts.calTk = b => { const row = b.closest('.todo-it'); row?.classList.toggle('done', b.checked); calChanged = true; calPending = Promise.all([calPending, api('/api/tasks/' + b.dataset.id, 'PUT', { done: b.checked })]).catch(e => toast(e.message)); };
 ACT.calNav = b => { const d = +b.dataset.d; if (!d) UI.calMonth = ik(Date.now()).slice(0, 7); else { const [y, m] = UI.calMonth.split('-').map(Number); UI.calMonth = dk(new Date(y, m - 1 + d, 1)).slice(0, 7); } render(); };
-ACT.calDay = b => { calChanged = false; queueMicrotask(() => $('dlg').addEventListener('close', () => { if (calChanged) Promise.resolve(calPending).then(refresh); }, { once: true })); const k = b.dataset.k, list = S.sessions.filter(s => dayKey(s.start) === k).sort((a, c) => a.start.localeCompare(c.start));
+ACT.calDay = b => { calChanged = false; queueMicrotask(() => $('dlg').addEventListener('close', () => { if (calChanged) Promise.resolve(calPending).then(refresh); }, { once: true })); const k = b.dataset.k, list = dayRows(k);
   dialog(`<h3>${fmtDate(k2d(k), { weekday: 'long', month: 'long', day: 'numeric' })}</h3>
     <label for="plan">Planned study time (blank clears the override, default ${fmtH(ST.goals.day.goal)})</label>${Dur.fields({ id: 'plan', label: 'Planned study time', minutes: S.plan[k] != null ? S.plan[k] : null, blank: true, placeholder: 'default goal', maxMin: 1440 })}
-    <div class="list mt">${list.map(s => itemHTML(s)).join('') || '<p class="muted small">No sessions.</p>'}</div>
+    <div class="list mt">${list.map(r => itemHTML(r.s, false, r)).join('') || '<p class="muted small">No sessions.</p>'}</div>
     ${S.exams.filter(e => e.date === k).map(e => `<p>📝 <b>${esc(e.name)}</b></p>`).join('')}
     <div class="cal-todos mt"><h4>To-dos due this day</h4>${S.tasks.filter(t => t.due === k).sort((a, b) => a.done - b.done || a.id - b.id).map(t => `<label class="todo-it${t.done ? ' done' : ''}"><input type="checkbox" class="chk" data-dact="calTk" data-id="${t.id}" ${t.done ? 'checked' : ''}><span class="todo-t">${esc(t.title)}</span>${t.subject ? `<span class="dot" style="background:${color(t.subject)}"></span>` : ''}</label>`).join('') || '<p class="muted small">None yet.</p>'}
       <div class="cal-add"><input name="tdText" placeholder="Add a to-do for this day..." maxlength="200" aria-label="New to-do"><select name="tdSubj" aria-label="Subject">${opt(S.subjects, '', 'Subject')}</select><button class="btn primary" value="addTodo">+ Add to-do</button></div></div>
@@ -1211,10 +1356,10 @@ ACT.calDay = b => { calChanged = false; queueMicrotask(() => $('dlg').addEventLi
     const planMin = Dur.read(f.querySelector('[data-hm=plan]')); if (planMin != null && planMin > 1440) return toast('Planned study time is capped at 24 hours'); await api('/api/plan', 'POST', { date: k, minutes: planMin }); refresh(); }); };
 
 // ================= STATS / DATA ROOM =================
-function rangeDates(r) { const t = k2d(ST.todayKey), term = S.settings.term;
-  switch (r) { case '7d': return [dk(addD(t, -6)), ST.todayKey]; case '30d': return [dk(addD(t, -29)), ST.todayKey]; case 'week': { const m = addD(t, -((t.getDay() + 6) % 7)); return [dk(m), dk(addD(m, 6))]; }
-    case 'month': return [dk(new Date(t.getFullYear(), t.getMonth(), 1)), dk(new Date(t.getFullYear(), t.getMonth() + 1, 0))]; case 'term': return term.start && term.end ? [term.start, term.end] : [dk(addD(t, -89)), ST.todayKey];
-    case 'year': return [dk(addD(t, -364)), ST.todayKey]; case 'custom': return [UI.cFrom || dk(addD(t, -29)), UI.cTo || ST.todayKey]; default: return [null, null]; } }
+function rangeDates(r) { const todayK = dayKeyNow(), t = k2d(todayK), term = S.settings.term;
+  switch (r) { case '7d': return [dk(addD(t, -6)), todayK]; case '30d': return [dk(addD(t, -29)), todayK]; case 'week': { const m = addD(t, -((t.getDay() + 6) % 7)); return [dk(m), dk(addD(m, 6))]; }
+    case 'month': return [dk(new Date(t.getFullYear(), t.getMonth(), 1)), dk(new Date(t.getFullYear(), t.getMonth() + 1, 0))]; case 'term': return term.start && term.end ? [term.start, term.end] : [dk(addD(t, -89)), todayK];
+    case 'year': return [dk(addD(t, -364)), todayK]; case 'custom': return [UI.cFrom || dk(addD(t, -29)), UI.cTo || todayK]; default: return [null, null]; } }
 // Listed subjects first (same order as Settings), then anything logged that is no longer listed. Sessions with no subject are reported as Other and pick up color()'s muted fallback.
 const subjOrder = names => { const have = new Set(names), listed = (S?.subjects || []).filter(s => have.has(s)); return [...listed, ...[...have].filter(s => !listed.includes(s))]; };
 const segTip = (label, s, v) => tip(label + ' \u00b7 ' + s + ': ' + fmtH(v), false);
@@ -1308,7 +1453,7 @@ VIEWS.plan = () => {
     ${wavg != null ? `<p class="muted small">Average score: <b>${Math.round(wavg)}</b> (${graded.length} scored)</p>` : ''}</div>
   <div class="card"><div class="row" style="margin:0 0 8px"><h3 class="grow" style="margin:0">To-dos / study plan</h3><div class="tabs">${['inbox', 'scheduled', 'done'].map(v => `<button data-act="taskView" data-v="${v}" class="${tv === v ? 'on' : ''}">${v[0].toUpperCase() + v.slice(1)}</button>`).join('')}</div></div>
     <div class="row wrap gap"><input id="nTask" placeholder="${isMcat() ? 'Add a to-do, e.g. UWorld 40 Qs Bio' : 'Add a to-do, e.g. timed practice section'}" class="grow"><input type="date" id="nDue" style="width:auto"><select id="nPri" style="width:auto"><option value="normal">Normal</option><option value="high">High</option><option value="low">Low</option></select><select id="nTS" style="width:auto">${opt(S.subjects, '', 'Subject')}</select><button class="btn primary" data-act="taskAdd">Add</button></div>
-    <div class="list mt">${tasks.map(t => `<div class="item"><input type="checkbox" class="chk" data-chg="taskDone" data-id="${t.id}" ${t.done ? 'checked' : ''}><div class="grow"><div style="${t.done ? 'text-decoration:line-through;opacity:.6' : ''}">${esc(t.title)}</div><div class="n">${t.due ? (t.due < ST.todayKey && !t.done ? '<span class="pill high">overdue</span> ' : '') + fmtDate(k2d(t.due), { weekday: 'short', month: 'short', day: 'numeric' }) : 'No date'}${t.subject ? ' · ' + esc(t.subject) : ''} ${t.priority !== 'normal' ? `<span class="pill ${t.priority}">${t.priority}</span>` : ''}</div></div><button class="icon" data-act="taskDel" data-id="${t.id}" title="Delete">✕</button></div>`).join('') || '<p class="muted small">Nothing here.</p>'}</div></div>`;
+    <div class="list mt">${tasks.map(t => `<div class="item"><input type="checkbox" class="chk" data-chg="taskDone" data-id="${t.id}" ${t.done ? 'checked' : ''}><div class="grow"><div style="${t.done ? 'text-decoration:line-through;opacity:.6' : ''}">${esc(t.title)}</div><div class="n">${t.due ? (t.due < dayKeyNow() && !t.done ? '<span class="pill high">overdue</span> ' : '') + fmtDate(k2d(t.due), { weekday: 'short', month: 'short', day: 'numeric' }) : 'No date'}${t.subject ? ' · ' + esc(t.subject) : ''} ${t.priority !== 'normal' ? `<span class="pill ${t.priority}">${t.priority}</span>` : ''}</div></div><button class="icon" data-act="taskDel" data-id="${t.id}" title="Delete">✕</button></div>`).join('') || '<p class="muted small">Nothing here.</p>'}</div></div>`;
 };
 ACT.taskView = b => { UI.taskView = b.dataset.v; render(); };
 ACT.taskAdd = async () => { const t = $('nTask').value.trim(); if (!t) return; await api('/api/tasks', 'POST', { title: t, due: $('nDue').value, priority: $('nPri').value, subject: $('nTS').value }); track('todo_created', { source: 'plan' }); refresh(); };
@@ -1922,7 +2067,7 @@ ACT.achNotif = b => { localStorage.achNotif = b.checked ? 'on' : 'off'; render()
 ACT.notifPerm = async () => { if (!('Notification' in window)) return toast('Notifications are not supported in this browser'); if (!window.isSecureContext) return toast('Notifications need HTTPS (see README: Tailscale HTTPS)'); await Notification.requestPermission(); render(); };
 ACT.saveRem = () => { localStorage.remindAt = $('remT').value; toast($('remT').value ? 'Reminder set' : 'Reminder off'); };
 function checkReminder() { const t = localStorage.remindAt; if (!t || !ST || S?.active) return; const now = new Date(), [h, m] = t.split(':').map(Number), np = TZ.parts(now, utz());
-  if (np.h * 60 + np.mi < h * 60 + m || localStorage.remindedOn === ik(now) || ST.today > 0) return; localStorage.remindedOn = ik(now); notify('Time to study 📚', `Nothing logged yet today. Keep your ${ST.streak}-day streak alive!`); }
+  if (np.h * 60 + np.mi < h * 60 + m || localStorage.remindedOn === ik(now) || liveToday() > 0) return; localStorage.remindedOn = ik(now); notify('Time to study 📚', `Nothing logged yet today. Keep your ${liveStreak()}-day streak alive!`); }
 ACT.delAcct = () => dialog(`<h3>Delete your account?</h3><p class="muted small">This permanently deletes ${esc(ME.username)} and all study data. Any subscription is canceled immediately, with no refund, and lifetime access isn't refundable. This can't be undone.</p>
   <label for="delConf">Type DELETE (or your email) to confirm</label><input id="delConf" name="confirm" autocomplete="off" autocapitalize="characters" required>
   ${ME.hasPassword ? '<label for="delPw">Password</label><input id="delPw" name="password" type="password" autocomplete="current-password" required>' : ''}
@@ -2148,7 +2293,7 @@ ACT.pxGoal = () => { const g = S.settings.mcatGoal ?? '';
   async (v, f) => { await api('/api/practice-goal', 'POST', { goal: f.goal.value }); track('goal_created', { goal_type: 'mcat_score' }); refresh(); }); };
 ACT.pxEdit = b => { const e = b.dataset.id ? (S.practice || []).find(x => x.id === +b.dataset.id) : null;
   const sec = MCAT.SECTIONS.map(([k, l]) => `<div><label>${l}</label><input type="number" name="${k}" min="118" max="132" step="1" inputmode="numeric" value="${e?.[k] ?? ''}" required></div>`).join('');
-  dialog(`<h3>${e ? 'Edit practice exam' : 'Add practice exam'}</h3><div class="row"><div><label>Date</label><input type="date" name="date" value="${e?.date || ST.todayKey}" required></div><div><label>Source</label><input name="source" list="pxSrc" maxlength="80" value="${esc(e?.source || '')}" placeholder="AAMC FL1, Blueprint 2..." required></div></div>
+  dialog(`<h3>${e ? 'Edit practice exam' : 'Add practice exam'}</h3><div class="row"><div><label>Date</label><input type="date" name="date" value="${e?.date || dayKeyNow()}" required></div><div><label>Source</label><input name="source" list="pxSrc" maxlength="80" value="${esc(e?.source || '')}" placeholder="AAMC FL1, Blueprint 2..." required></div></div>
     <datalist id="pxSrc">${['AAMC Sample', 'AAMC FL1', 'AAMC FL2', 'AAMC FL3', 'AAMC FL4', 'AAMC FL5', 'AAMC FL6', 'Blueprint', 'Kaplan', 'Princeton Review', 'Altius', 'Jack Westin'].map(s => `<option value="${s}">`).join('')}</datalist>
     <div class="px-form">${sec}</div><p class="muted small" id="pxTot">Total: ${e ? e.total + ' (' + MCAT.fmtPct(MCAT.pctTotal(e.total)) + 'th percentile)' : '\u2013'}</p><label>Notes</label><input name="notes" maxlength="1000" value="${esc(e?.notes || '')}">
     <div class="row">${e ? '<button class="btn danger" value="del" formnovalidate>Delete</button>' : ''}<span class="sp"></span><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="save">Save</button></div>`,
@@ -2205,7 +2350,7 @@ ACT.gpxGoal = () => { const sp = gpxSpec(), g = gpxGoal() ?? '';
 ACT.gpxEdit = b => { if (b.dataset.tpl) UI.pxTest = null; const cur = pxCur(), sp = cur.sp, t = cur.ct ? { id: cur.id, name: cur.name } : tplOf(), e = b.dataset.id ? (S.practice || []).find(x => x.id === +b.dataset.id) : null, prov = cur.ct ? [] : PRACTICE.PROVIDERS[t.id] || [];
   const sec = sp.sections.map(([k, l, long, lo, hi, st, req]) => `<div><label title="${esc(long)}">${esc(l)}${req ? '' : ' <small class="muted">(optional)</small>'}</label><input type="number" name="${k}" min="${lo}" max="${hi}" step="${st}" inputmode="decimal" value="${e?.[k] ?? ''}" placeholder="${lo}\u2013${hi}"${req ? ' required' : ''}></div>`).join('');
   const tot = sp.total.entered ? `<div><label>${esc(sp.total.label)}</label><input type="number" name="total" min="${sp.total.min}" max="${sp.total.max}" step="${sp.total.endsIn5 ? 10 : sp.total.step}" value="${e?.total ?? ''}" placeholder="${sp.total.min}\u2013${sp.total.max}" required></div>` : '';
-  dialog(`<h3>${e ? 'Edit practice exam' : 'Add practice exam'}</h3><div class="row"><div><label>Date</label><input type="date" name="date" value="${e?.date || ST.todayKey}" required></div><div><label>Source</label><input name="source" maxlength="80" value="${esc(e?.source || '')}" placeholder="${esc(prov[0] || (t.name || 'Practice') + ' test 1')}"${prov.length ? ' list="gpxSrc"' : ''} required>${prov.length ? `<datalist id="gpxSrc">${prov.map(s => `<option value="${esc(s)}">`).join('')}</datalist>` : ''}</div></div>
+  dialog(`<h3>${e ? 'Edit practice exam' : 'Add practice exam'}</h3><div class="row"><div><label>Date</label><input type="date" name="date" value="${e?.date || dayKeyNow()}" required></div><div><label>Source</label><input name="source" maxlength="80" value="${esc(e?.source || '')}" placeholder="${esc(prov[0] || (t.name || 'Practice') + ' test 1')}"${prov.length ? ' list="gpxSrc"' : ''} required>${prov.length ? `<datalist id="gpxSrc">${prov.map(s => `<option value="${esc(s)}">`).join('')}</datalist>` : ''}</div></div>
     <div class="px-form">${sec}${tot}</div><p class="muted small" id="pxTot"></p><label>Notes</label><input name="notes" maxlength="1000" value="${esc(e?.notes || '')}">
     <div class="row">${e ? '<button class="btn danger" value="del" formnovalidate>Delete</button>' : ''}<span class="sp"></span><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="save">Save</button></div>`,
   async (v, f) => { if (v === 'del') await api('/api/practice/' + e.id, 'DELETE'); else { const body = { date: f.date.value, source: f.source.value, notes: f.notes.value, ...(cur.ct ? { exam: cur.id } : {}) }; sp.sections.forEach(([k]) => { body[k] = f[k].value; }); if (sp.total.entered) body.total = f.total.value;
@@ -2227,7 +2372,7 @@ function gpxHomeCard() { const sp = tplSpec(), t = tplOf(); if (!sp || !sp.secti
     <div class="px-spark">${pxChart(xs, [{ k: 'total', l: sp.total.label, c: 'var(--acc)', w: 2 }], lo, hi, goal, (s, x) => gpxTip(sp, s, x))}</div></div></div>`; }
 
 // ================= DASHBOARD TO-DOS =================
-function todoCard() { const T = ST.todayKey, wk = dk(addD(k2d(T), 7)), open = S.tasks.filter(x => !x.done), by = (a, b) => (a.due || '').localeCompare(b.due || '') || PRI[a.priority] - PRI[b.priority] || a.id - b.id;
+function todoCard() { const T = dayKeyNow(), wk = dk(addD(k2d(T), 7)), open = S.tasks.filter(x => !x.done), by = (a, b) => (a.due || '').localeCompare(b.due || '') || PRI[a.priority] - PRI[b.priority] || a.id - b.id;
   const groups = [['overdue', open.filter(x => x.due && x.due < T).sort(by)], ['today', open.filter(x => x.due === T).sort(by)], ['soon', open.filter(x => x.due > T && x.due <= wk).sort(by)], ['inbox', open.filter(x => !x.due).sort(by).slice(0, 3)]];
   const lbl = (g, x) => g === 'overdue' ? 'Overdue' : g === 'today' ? 'Today' : g === 'soon' ? fmtDate(k2d(x.due), { weekday: 'short', day: 'numeric' }) : 'Inbox';
   const items = groups.flatMap(([g, xs]) => xs.map(x => `<div class="todo-it ${g}" data-id="${x.id}"><input type="checkbox" class="chk" data-chg="todoChk" data-id="${x.id}" aria-label="Mark done: ${esc(x.title)}"><span class="todo-t">${esc(x.title)}</span>${x.subject ? `<span class="dot" style="background:${color(x.subject)}" title="${esc(x.subject)}"></span>` : ''}<span class="pill todo-when ${g === 'overdue' ? 'high' : ''}">${lbl(g, x)}</span></div>`)).join('');

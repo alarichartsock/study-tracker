@@ -617,7 +617,7 @@ function createApp(opts = {}) {
         if (k === 'onboarded') fl.onboarded = 1; else if (k.startsWith('view:') && analytics.VIEW_KEYS.includes(k.slice(5))) { fl.views ||= []; if (!fl.views.includes(k.slice(5))) fl.views.push(k.slice(5)); }
         else { res.log.err = 'unknown flag: ' + k.replace(/[^\w:.-]/g, '').slice(0, 40); return send(res, 400, { error: 'unknown flag' }); }
         save(); return send(res, 200, { ok: true }); }
-      if (p === '/api/export.csv') return send(res, 200, csv.sessionsToCSV(ud.sessions, h.tz), 'text/csv; charset=utf-8', { 'Content-Disposition': 'attachment; filename="mcat-sessions.csv"' });
+      if (p === '/api/export.csv') return send(res, 200, csv.sessionsToCSV(ud.sessions, h.tz, { hour: +h || 0, minute: h.minute || 0 }), 'text/csv; charset=utf-8', { 'Content-Disposition': 'attachment; filename="mcat-sessions.csv"' });
       if (p === '/api/export.json') { const { active, ...data } = maskedState(ud); void active;
         return send(res, 200, { app: 'mcat-tracker', exported: new Date().toISOString(), user: user.username, data }, 'application/json', { 'Content-Disposition': 'attachment; filename="mcat-tracker-export.json"' }); }
       // Imports are historic data: snapshot achievements/goal days first, then mark everything newly earned as already
