@@ -24,6 +24,10 @@ const k2d = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y
 const addD = (d, n) => { d = new Date(d); d.setDate(d.getDate() + n); return d; };
 // Active study time. Same function as the tab title's today total, which calls Segments.studySec.
 const dur = savedStudySec;
+function sessionBreak(s) {
+  const gaps = typeof Segments !== 'undefined' && Segments.gapSec ? Segments.gapSec(Segments.segmentsOf(s)) : 0;
+  return Math.max(0, (+(s && s.breakSec) || 0) + gaps);
+}
 const fmtH = s => { s = Math.round((s || 0) / 60); const h = Math.floor(s / 60), m = s % 60; return h ? `${h}h ${pad(m)}m` : `${m}m`; };
 // y-axis: nice time ticks (3-5) and compact labels
 const niceT = mx => { const st = [300, 900, 1800, 3600, 7200, 10800, 14400, 21600, 43200, 86400, 172800, 360000, 720000, 1800000, 3600000, 7200000, 18000000]; const s = st.find(x => mx / x <= 4) || Math.ceil(mx / 4 / 3600000) * 3600000, n = Math.max(2, Math.ceil(mx / s - 1e-9)); return { top: s * n, ticks: [...Array(n + 1)].map((_, i) => i * s) }; };
@@ -1215,7 +1219,7 @@ function itemHTML(s, selectable, opt) {
   const m = [s.activity, s.note].filter(Boolean).map(esc).join(' · ');
   const full = dur(s), sec = opt.sec != null ? opt.sec : full, partial = opt.sec != null && Math.abs(sec - full) > 1;
   return `<div class="item ${UI.selected.has(s.id) ? 'sel' : ''}" data-act="edit" data-id="${s.id}">${selectable ? `<input type="checkbox" class="chk" data-act="selOne" data-id="${s.id}" ${UI.selected.has(s.id) ? 'checked' : ''}>` : ''}<span class="dot" style="background:${color(s.subject)}"></span>
-    <div class="grow"><div>${esc(s.subject)} ${s.focus ? `<small class="muted">focus ${'★'.repeat(s.focus)}</small>` : ''}</div><div class="n">${fmtSpan(s)}${crossNote(opt.cross)}${s.segments && s.segments.length > 1 ? ` · ${s.segments.length} intervals` : ''}${s.breakSec ? ` · ${fmtH(s.breakSec)} break` : ''}${m ? ' · ' + m : ''}</div></div><div class="t">${partial ? fmtH(sec) + ' of ' + fmtH(full) : fmtH(full)}</div></div>`;
+    <div class="grow"><div>${esc(s.subject)} ${s.focus ? `<small class="muted">focus ${'★'.repeat(s.focus)}</small>` : ''}</div><div class="n">${fmtSpan(s)}${crossNote(opt.cross)}${s.segments && s.segments.length > 1 ? ` · ${s.segments.length} intervals` : ''}${sessionBreak(s) ? ` · ${fmtH(sessionBreak(s))} break` : ''}${m ? ' · ' + m : ''}</div></div><div class="t">${partial ? fmtH(sec) + ' of ' + fmtH(full) : fmtH(full)}</div></div>`;
 }
 const F = { subj: '', act: '', from: '', to: '', q: '' };
 function filtered() { const q = F.q.toLowerCase();
@@ -1250,7 +1254,7 @@ function renderList() {
   const list = filtered(), rows = historyRows(list.slice(0, 500));
   $('histSum').textContent = `${list.length} sessions · ${fmtH(rows.reduce((a, r) => a + r.sec, 0))}`;
   let html = '';
-  if (UI.layout === 'table') html = `<div class="card scroll"><table class="tbl"><tr><th></th><th>Date</th><th>Time</th><th>Subject</th><th>Activity</th><th class="num">Duration</th><th class="num">Break</th><th>Focus</th><th>Note</th></tr>${list.slice(0, 1000).map(s => { const span = ik(s.start) === ik(s.end) ? fmtInst(s.start, { month: 'short', day: 'numeric', year: '2-digit' }) : fmtInst(s.start, { month: 'short', day: 'numeric' }) + '–' + fmtInst(s.end, { month: 'short', day: 'numeric' }); return `<tr><td><input type="checkbox" class="chk" data-act="selOne" data-id="${s.id}" ${UI.selected.has(s.id) ? 'checked' : ''}></td><td class="nowrap"><a href="#" class="link" data-act="edit" data-id="${s.id}">${span}</a></td><td class="nowrap">${fmtSpan(s)}</td><td><span class="dot" style="background:${color(s.subject)}"></span> ${esc(s.subject)}</td><td>${esc(s.activity)}</td><td class="num">${fmtH(dur(s))}</td><td class="num">${s.breakSec ? fmtH(s.breakSec) : ''}</td><td>${s.focus ? '★'.repeat(s.focus) : ''}</td><td>${esc(s.note)}</td></tr>`; }).join('')}</table></div>`;
+  if (UI.layout === 'table') html = `<div class="card scroll"><table class="tbl"><tr><th></th><th>Date</th><th>Time</th><th>Subject</th><th>Activity</th><th class="num">Duration</th><th class="num">Break</th><th>Focus</th><th>Note</th></tr>${list.slice(0, 1000).map(s => { const span = ik(s.start) === ik(s.end) ? fmtInst(s.start, { month: 'short', day: 'numeric', year: '2-digit' }) : fmtInst(s.start, { month: 'short', day: 'numeric' }) + '–' + fmtInst(s.end, { month: 'short', day: 'numeric' }); const brk = sessionBreak(s); return `<tr><td><input type="checkbox" class="chk" data-act="selOne" data-id="${s.id}" ${UI.selected.has(s.id) ? 'checked' : ''}></td><td class="nowrap"><a href="#" class="link" data-act="edit" data-id="${s.id}">${span}</a></td><td class="nowrap">${fmtSpan(s)}</td><td><span class="dot" style="background:${color(s.subject)}"></span> ${esc(s.subject)}</td><td>${esc(s.activity)}</td><td class="num">${fmtH(dur(s))}</td><td class="num">${brk ? fmtH(brk) : ''}</td><td>${s.focus ? '★'.repeat(s.focus) : ''}</td><td>${esc(s.note)}</td></tr>`; }).join('')}</table></div>`;
   else { let last = ''; for (const r of rows) { if (r.k !== last) { last = r.k; const tot = rows.filter(x => x.k === r.k).reduce((a, x) => a + x.sec, 0), m = medalOf(tot); html += `<div class="day"><span>${fmtDate(k2d(r.k), { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}</span><span>${m ? `<span class="medal m-${m}"></span> ` : ''}${fmtH(tot)}</span></div>`; } html += itemHTML(r.s, true, r); } }
   $('histList').innerHTML = html || '<p class="muted">No sessions match.</p>';
   $('bulk').innerHTML = UI.selected.size ? `<div class="bulkbar"><b>${UI.selected.size} selected</b><select id="bSubj">${opt(S.subjects, '', 'Set subject…')}</select><select id="bAct">${opt(S.activities, '', 'Set activity…')}</select><button class="btn" data-act="bulkUpd">Apply</button><button class="btn danger" data-act="bulkDel">Delete</button><button class="btn" data-act="selNone">Clear</button></div>` : '';
@@ -1272,57 +1276,193 @@ function syncEndNote(f) {
   const r = spanOfForm(f);
   n.textContent = r.rolled ? 'Ends ' + fmtDate(k2d(r.endKey), { weekday: 'short', month: 'short', day: 'numeric' }) + ' — an earlier end time is the next day' : '';
 }
-function wireSessionTimes(f, editing) {
-  const box = f.querySelector('[data-hm=durm]'); if (!box) return;
-  let lock = false;
-  const pull = () => { if (lock) return; const mins = Dur.read(box); if (!(mins >= 1)) return; lock = true;
-    if (editing) { const a = wallToUtc(f.date.value, f.start.value); f.end.value = wallHM(new Date(+a + mins * 6e4)); }
-    else { const e = spanOfForm(f).end; f.start.value = wallHM(new Date(+e - mins * 6e4)); }
-    syncEndNote(f); lock = false; };
-  const push = () => { if (lock) return; lock = true; const r = spanOfForm(f);
-    Dur.write(box, Math.max(1, Math.round((+r.end - +r.start) / 6e4))); syncEndNote(f); lock = false; };
-  box.addEventListener('input', pull); f.start.addEventListener('input', push); f.end.addEventListener('input', push); f.date.addEventListener('input', push);
-  syncEndNote(f);
-}
 ACT.add = () => openAdd();
 $('addBtn').onclick = () => openAdd();
 document.addEventListener('keydown', e => { if ((e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey && !e.altKey && ME && !$('dlg').open && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && !e.target.isContentEditable) { e.preventDefault(); openAdd(); } });
 ACT.edit = (b, e) => { if (e.target.closest('.chk')) return; editSession(S.sessions.find(s => s.id === +b.dataset.id)); };
-function segmentRows(s) {
-  const segs = typeof Segments !== 'undefined' ? Segments.segmentsOf(s) : (Array.isArray(s.segments) ? s.segments : []);
-  if (!segs.length) return '';
-  return `<div class="seg-list"><span class="muted small">Active intervals</span><ul>${segs.map(g => {
-    const sec = Math.max(0, (new Date(g.end) - new Date(g.start)) / 1000);
-    const sub = g.subject && g.subject !== s.subject ? ' · ' + esc(g.subject) : '';
-    const when = ik(g.start) === ik(g.end) ? fmtTime(g.start) + '\u2013' + fmtTime(g.end) : fmtInst(g.start, { month: 'short', day: 'numeric' }) + ' ' + fmtTime(g.start) + '\u2013' + fmtInst(g.end, { month: 'short', day: 'numeric' }) + ' ' + fmtTime(g.end);
-    return `<li><span>${when}${sub}</span><span class="muted">${fmtH(sec)}</span></li>`;
-  }).join('')}</ul>${segs.length > 1 ? '<p class="muted small">Changing the start or end replaces these with one interval.</p>' : ''}</div>`;
+const hmOk = hm => /^\d{2}:\d{2}$/.test(hm || '');
+function orderedSegs(segs) {
+  return [...segs].sort((a, b) => {
+    const as = +a.start, bs = +b.start;
+    if (!isFinite(as) && !isFinite(bs)) return 0;
+    if (!isFinite(as)) return 1;
+    if (!isFinite(bs)) return -1;
+    return as - bs || (+a.end - +b.end);
+  });
+}
+function setRowStart(f, row, hm) {
+  const tz = utz();
+  if (!hmOk(hm)) { row.start = new Date(NaN); return; }
+  const day = isFinite(+row.start) ? TZ.key(row.start, tz) : f.date.value;
+  row.start = TZ.toUtc(day, hm, tz);
+}
+function setRowEnd(row, hm) {
+  const tz = utz();
+  if (!hmOk(hm) || !isFinite(+row.start)) { row.end = new Date(NaN); return; }
+  const startHM = wallHM(row.start);
+  if (hm === startHM) { row.end = new Date(+row.start); return; } // same clock is 0 minutes, not a 24h roll
+  row.end = TZ.resolveSpan(TZ.key(row.start, tz), startHM, hm, tz).end; // an earlier end clock is the next day
+}
+function shiftSegDays(segs, fromKey, toKey) {
+  if (!fromKey || !toKey || fromKey === toKey) return;
+  const tz = utz(), [y1, m1, d1] = fromKey.split('-').map(Number), [y2, m2, d2] = toKey.split('-').map(Number);
+  const days = Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 864e5);
+  const shift = dt => {
+    if (!isFinite(+dt)) return dt;
+    const p = TZ.parts(dt, tz), n = new Date(Date.UTC(p.y, p.mo - 1, p.d + days));
+    return TZ.toUtc(n.getUTCFullYear() + '-' + pad(n.getUTCMonth() + 1) + '-' + pad(n.getUTCDate()), pad(p.h) + ':' + pad(p.mi) + ':' + pad(p.s), tz);
+  };
+  for (const row of segs) { row.start = shift(row.start); row.end = shift(row.end); }
+}
+function segDraft(segs) { return segs.map(s => ({ start: s.start, end: s.end, subject: s.subject || '', activity: s.activity || '' })); }
+function paintSegRows(f) {
+  const tz = utz(), v = Segments.validateSegments(segDraft(f._segs), tz), ord = orderedSegs(f._segs);
+  const finite = ord.filter(s => isFinite(+s.start) && isFinite(+s.end) && +s.end > +s.start);
+  let error = v.error;
+  if (!error && finite.length) {
+    if (finite.some(s => +s.end - +s.start > 7 * 864e5)) error = 'An interval can\'t be longer than 7 days.';
+    else if (+finite[finite.length - 1].end - +finite[0].start > 31 * 864e5) error = 'A session can\'t be longer than 31 days.';
+  }
+  f.querySelectorAll('.seg-row').forEach(li => {
+    const row = f._segs[+li.dataset.i]; if (!row) return;
+    const sec = (+row.end - +row.start) / 1000, len = li.querySelector('.seg-len');
+    if (len) len.textContent = isFinite(sec) && sec >= 30 ? fmtH(sec) : '0m';
+    const day = li.querySelector('.seg-day');
+    if (day) day.textContent = isFinite(+row.start) && isFinite(+row.end) && TZ.key(row.start, tz) !== TZ.key(row.end, tz) ? 'ends ' + fmtDate(k2d(TZ.key(row.end, tz)), { month: 'short', day: 'numeric' }) : '';
+    const sub = li.querySelector('.seg-sub');
+    if (sub) sub.textContent = row.subject && f.subject && row.subject !== f.subject.value ? row.subject : '';
+    li.classList.toggle('bad', !!v.issues[+li.dataset.i]);
+    const ss = li.querySelector('.seg-start'), ee = li.querySelector('.seg-end');
+    if (ss && document.activeElement !== ss && isFinite(+row.start)) ss.value = wallHM(row.start);
+    if (ee && document.activeElement !== ee && isFinite(+row.end)) ee.value = wallHM(row.end);
+    const del = li.querySelector('.seg-del');
+    if (del) { del.disabled = f._segs.length < 2; del.title = del.disabled ? 'A session needs at least one interval' : 'Delete interval'; }
+  });
+  const err = f.querySelector('#segErr'), save = f.querySelector('#sessSave');
+  if (err) err.textContent = error || '';
+  if (save) save.disabled = !!error;
+  return !error;
+}
+function renderSegRows(f) {
+  const ul = f.querySelector('#segRows'); if (!ul) return;
+  const one = f._segs.length < 2;
+  ul.innerHTML = f._segs.map((row, i) => {
+    const ss = isFinite(+row.start) ? wallHM(row.start) : '', ee = isFinite(+row.end) ? wallHM(row.end) : '';
+    return `<li class="seg-row" data-i="${i}"><div class="seg-times"><label>Start<input type="time" class="seg-start" value="${ss}" aria-label="Interval ${i + 1} start"></label><label>End<input type="time" class="seg-end" value="${ee}" aria-label="Interval ${i + 1} end"></label></div><div class="seg-side"><span class="seg-len"></span><button type="button" class="icon seg-del" data-dact="segDel" aria-label="Delete interval ${i + 1}"${one ? ' disabled title="A session needs at least one interval"' : ''}>✕</button></div><span class="seg-day muted small"></span><span class="seg-sub muted small"></span></li>`;
+  }).join('');
+  paintSegRows(f);
+}
+function syncSegDerived(f) {
+  if (f._lock || !f._segs || !f.querySelector('#segRows')) return;
+  const tz = utz(), ord = orderedSegs(f._segs).filter(s => isFinite(+s.start) && isFinite(+s.end));
+  f._lock = true;
+  try {
+    if (ord.length) {
+      const first = ord[0], last = ord[ord.length - 1];
+      if (document.activeElement !== f.date) { const k = TZ.key(first.start, tz); if (f.date.value !== k) f.date.value = k; }
+      if (document.activeElement !== f.start) f.start.value = wallHM(first.start);
+      if (document.activeElement !== f.end) f.end.value = wallHM(last.end);
+      const durBox = f.querySelector('[data-hm=durm]');
+      if (durBox && document.activeElement !== durBox) Dur.write(durBox, Math.max(0, Math.round((+last.end - +first.start) / 6e4)));
+      const gapMin = Math.round(Segments.gapSec(ord) / 60), multi = f._segs.length > 1;
+      const brk = f.querySelector('[data-hm=brk]'), wrap = brk && brk.closest('.html-duration-picker-input-controls-wrapper');
+      if (multi) { if (brk && document.activeElement !== brk) Dur.write(brk, gapMin); if (brk) brk.readOnly = true; if (wrap) wrap.classList.add('seg-locked'); f._gapMode = true; }
+      else { if (f._gapMode && brk) Dur.write(brk, 0); if (brk) brk.readOnly = false; if (wrap) wrap.classList.remove('seg-locked'); f._gapMode = false; }
+      const note = f.querySelector('#brkNote'); if (note) note.textContent = multi ? 'Break is the gap between intervals. Start and end follow the first and last.' : '';
+      const explicit = multi ? 0 : (Dur.read(brk) || 0) * 60;
+      const active = ord.reduce((n, s) => n + Math.max(0, (+s.end - +s.start) / 1000), 0);
+      const sum = f.querySelector('#segSum'), brkSec = multi ? gapMin * 60 : explicit;
+      if (sum) sum.textContent = 'Study ' + fmtH(Math.max(0, active - explicit)) + (brkSec >= 30 ? ' · break ' + fmtH(brkSec) : '');
+      syncEndNote(f);
+    }
+    f._date = f.date.value;
+    paintSegRows(f);
+  } finally { f._lock = false; }
+}
+function initialSegs(s, st, en) {
+  const raw = s && Array.isArray(s.segments) && s.segments.length ? s.segments : null, out = [];
+  for (const g of raw || []) { const a = new Date(g.start), b = new Date(g.end); if (isFinite(+a) && isFinite(+b) && +b >= +a) out.push({ start: a, end: b, subject: g.subject || '', activity: g.activity || '' }); }
+  return out.length ? out : [{ start: new Date(st), end: new Date(en), subject: '', activity: '' }];
+}
+function wireIntervals(f, editing) {
+  f._date = f.date.value; f._gapMode = false; renderSegRows(f); syncSegDerived(f);
+  f.oninput = e => {
+    if (f._lock || !f.querySelector('#segRows')) return;
+    const t = e.target, li = t.closest && t.closest('.seg-row');
+    if (li && t.classList.contains('seg-start')) { setRowStart(f, f._segs[+li.dataset.i], t.value); syncSegDerived(f); return; }
+    if (li && t.classList.contains('seg-end')) { setRowEnd(f._segs[+li.dataset.i], t.value); syncSegDerived(f); return; }
+    if (t === f.start) {
+      if (!hmOk(t.value)) return;
+      const row = orderedSegs(f._segs).find(s => isFinite(+s.start)) || f._segs[0];
+      row.start = TZ.toUtc(isFinite(+row.start) ? TZ.key(row.start, utz()) : f.date.value, t.value, utz());
+      syncSegDerived(f); return;
+    }
+    if (t === f.end) {
+      if (!hmOk(f.start.value) || !hmOk(t.value) || !f.date.value) return;
+      const row = orderedSegs(f._segs).filter(s => isFinite(+s.end)).at(-1) || f._segs.at(-1);
+      row.end = spanOfForm(f).end; syncSegDerived(f); return;
+    }
+    if (t === f.date) { shiftSegDays(f._segs, f._date, t.value); f._date = t.value; syncSegDerived(f); return; }
+    if (t.matches && t.matches('[data-hm=durm]')) {
+      const mins = Dur.read(t); if (!(mins >= 1)) return;
+      const ord = orderedSegs(f._segs).filter(s => isFinite(+s.start) && isFinite(+s.end)); if (!ord.length) return;
+      if (!editing && f._segs.length === 1) ord[0].start = new Date(+ord[0].end - mins * 6e4);
+      else ord.at(-1).end = new Date(+ord[0].start + mins * 6e4);
+      syncSegDerived(f); return;
+    }
+    if (t.matches && t.matches('[data-hm=brk]')) syncSegDerived(f);
+  };
+  f.onchange = e => { if (e.target && e.target.name === 'subject' && f.querySelector('#segRows')) paintSegRows(f); };
+  f.onkeydown = e => { if (e.key === 'Enter' && e.target.closest && e.target.closest('.seg-edit')) e.preventDefault(); };
 }
 function editSession(s, preset = {}) {
   const st = s ? new Date(s.start) : preset.start || new Date(Date.now() - 3600e3), en = s ? new Date(s.end) : preset.end || new Date(), q = S.settings.quickDurations;
-  const durMin = Math.max(1, Math.round((en - st) / 6e4)), brkMin = s ? Math.round((s.breakSec || 0) / 60) : 0;
+  const durMin = Math.max(1, Math.round((en - st) / 6e4)), brkMin = s ? Math.round((s.breakSec || 0) / 60) : 0, spanMax = 31 * 1440;
   dialog(`<h3>${s ? 'Edit session' : 'Add session'}</h3>
     <div class="row"><div><label>Subject</label><select name="subject">${opt(S.subjects, s ? s.subject : sel)}</select></div><div><label>Activity</label><select name="activity">${opt(S.activities, s ? s.activity || '' : localStorage.activity || '', '—')}</select></div></div>
     <label>Date</label><input type="date" name="date" value="${ik(st)}" required>
-    <div class="row sess-times"><div><label>Start</label><input type="time" name="start" value="${wallHM(st)}" required></div><div><label>End</label><input type="time" name="end" value="${wallHM(en)}" required></div><div><label for="brk">Break</label>${Dur.fields({ id: 'brk', label: 'Break', minutes: brkMin, maxMin: 1440 })}</div></div>
+    <div class="row sess-times"><div><label>Start</label><input type="time" name="start" value="${wallHM(st)}" required></div><div><label>End</label><input type="time" name="end" value="${wallHM(en)}" required></div><div><label for="brk">Break</label>${Dur.fields({ id: 'brk', label: 'Break', minutes: brkMin, maxMin: spanMax })}</div></div>
+    <p class="muted small" id="brkNote"></p>
     <p class="muted small" id="endDayNote"></p>
-    ${s ? segmentRows(s) : ''}
-    <div class="row"><div><label for="durm">Duration</label>${Dur.fields({ id: 'durm', name: 'durm', label: 'Duration', minutes: durMin, minMin: 1, maxMin: 1440 })}</div></div>
+    <div class="seg-edit"><div class="seg-edit-h"><span class="muted small">Active intervals</span><button type="button" class="btn seg-add" data-dact="segAdd">Add interval</button></div><ul id="segRows"></ul><p class="muted small" id="segSum"></p><p class="err" id="segErr" role="alert"></p></div>
+    <div class="row"><div><label for="durm">Duration</label>${Dur.fields({ id: 'durm', name: 'durm', label: 'Duration', minutes: durMin, minMin: 1, maxMin: spanMax })}</div></div>
     ${!s ? `<div class="row wrap gap small">Quick (ending now): ${q.map(m => `<button type="button" class="chip" data-dact="quick" data-m="${m}">${Dur.short(m)}</button>`).join('')}</div>` : ''}
     <label>Note</label><input name="note" value="${esc(s?.note || '')}">
     <div class="row"><div><label>Focus</label>${stars('focus', s?.focus)}</div><div><label>Progress</label>${stars('progress', s?.progress)}</div></div>
-    <div class="row">${s ? '<button class="btn danger" value="del" formnovalidate>Delete</button>' : ''}${!s ? '<button type="button" class="link" data-dact="toTimer">Start timer instead</button>' : ''}<span class="sp"></span><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="save">Save</button></div>`,
+    <div class="row">${s ? '<button class="btn danger" value="del" formnovalidate>Delete</button>' : ''}${!s ? '<button type="button" class="link" data-dact="toTimer">Start timer instead</button>' : ''}<span class="sp"></span><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" id="sessSave" value="save">Save</button></div>`,
   async (v, f) => {
     if (v === 'del') { const r = await api('/api/sessions/' + s.id, 'DELETE'); await refresh(); return undoToast('Session deleted', [r.removed]); }
-    const span = spanOfForm(f); if (!(+span.end > +span.start)) return toast('Could not read that end time');
-    const a = span.start, b = span.end;
-    const brk = Dur.read(f.querySelector('[data-hm=brk]')) || 0;
-    const body = { subject: f.subject.value, activity: f.activity.value, note: f.note.value, start: a.toISOString(), end: b.toISOString(), breakSec: brk * 60, focus: +f.focus.value || null, progress: +f.progress.value || null };
+    const tz = utz(), draft = segDraft(f._segs), check = Segments.validateSegments(draft, tz);
+    if (!check.ok) return toast(check.error);
+    const norm = Segments.normalizeSegments(draft, tz);
+    if (!norm.ok) return toast(norm.error);
+    const brkMinSave = norm.gapSec > 0 ? 0 : (Dur.read(f.querySelector('[data-hm=brk]')) || 0);
+    const body = { subject: f.subject.value, activity: f.activity.value, note: f.note.value, start: norm.start, end: norm.end, breakSec: brkMinSave * 60, segments: norm.segments, focus: +f.focus.value || null, progress: +f.progress.value || null };
     if (!s) localStorage.activity = body.activity; await api(s ? '/api/sessions/' + s.id : '/api/sessions', s ? 'PUT' : 'POST', body); if (!s) track('study_session_log', { duration_min: Math.round(dur(body) / 60), subject: subjParam(body.subject), source: 'manual' }); toast('Saved'); refresh(); checkAchievements();
   });
-  wireSessionTimes($('dlgForm'), !!s);
+  const f = $('dlgForm'); f._segs = initialSegs(s, st, en); wireIntervals(f, !!s);
 }
-dialog.acts.quick = b => { const f = $('dlgForm'), e = new Date(), mins = +b.dataset.m || 1, st = new Date(+e - mins * 60e3); f.date.value = ik(st); f.start.value = wallHM(st); f.end.value = wallHM(e); const box = f.querySelector('[data-hm=durm]'); if (box) Dur.write(box, mins); };
+dialog.acts.segAdd = () => {
+  const f = $('dlgForm'); if (!f || !f._segs) return;
+  const sug = Segments.suggestSegment(f._segs);
+  if (!sug) return toast('Set the current interval before adding another');
+  f._segs.push({ start: new Date(sug.start), end: new Date(sug.end), subject: sug.subject || '', activity: sug.activity || '' });
+  f._segs.sort((a, b) => +a.start - +b.start || +a.end - +b.end);
+  renderSegRows(f); syncSegDerived(f);
+  const i = f._segs.findIndex(row => +row.start === +new Date(sug.start)), input = f.querySelector('.seg-row[data-i="' + i + '"] .seg-start');
+  if (input) input.focus();
+};
+dialog.acts.segDel = b => {
+  const f = $('dlgForm'); if (!f || !f._segs || f._segs.length < 2) return;
+  const li = b.closest('.seg-row'); if (!li) return;
+  f._segs.splice(+li.dataset.i, 1); renderSegRows(f); syncSegDerived(f);
+};
+dialog.acts.quick = b => {
+  const f = $('dlgForm'), e = new Date(), mins = +b.dataset.m || 1, st = new Date(+e - mins * 60e3);
+  f.date.value = ik(st); f.start.value = wallHM(st); f.end.value = wallHM(e);
+  const box = f.querySelector('[data-hm=durm]'); if (box) Dur.write(box, mins);
+  if (f._segs) { f._segs = [{ start: st, end: e, subject: '', activity: '' }]; f._date = f.date.value; renderSegRows(f); syncSegDerived(f); }
+};
 dialog.acts.toTimer = () => { $('dlg').close('cancel'); go('timer'); };
 
 // ================= CALENDAR =================

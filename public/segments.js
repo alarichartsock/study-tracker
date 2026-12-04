@@ -5,6 +5,9 @@
   'use strict';
   const SKEW = 2 * 60 * 1000; // a client clock may sit slightly ahead of the server
   const MAX_AGE = 14 * 864e5; // offline replay: keep a stamp captured up to two weeks before it arrives
+  const MIN_RUN = 30 * 1000; // under 30s displays as 0m; a stop right after resume is not an interval
+  let TZ = null;
+  try { TZ = (typeof module === 'object' && module.exports) ? require('./tz.js') : root.TZ; } catch { TZ = null; }
   const parseAt = v => { if (v == null || v === '') return null; const t = v instanceof Date ? v : new Date(v); return isNaN(+t) ? null : t; };
   const iso = d => (d instanceof Date ? d : new Date(d)).toISOString();
   // Prefer the instant the user acted, when it is a real time near `now`. Otherwise the server clock.
@@ -151,11 +154,16 @@
       if (next.paused) return { active, stale: true };
       const start = parseAt(next.start);
       if (!start || +t + 500 < +start) return { active, stale: true };
-      const end = +t > +start ? t : new Date(+start + 1);
-      const seg = { start: iso(start), end: iso(end) };
-      if (next.subject) seg.subject = next.subject;
-      if (next.activity) seg.activity = next.activity;
-      next.segments.push(seg);
+      const end = new Date(Math.max(+t, +start));
+      // A stop in the same moment as resume, after a real run, used to store 07:25–07:25. The first
+      // run is kept even when it is short, so the session minimum can still decide whether to save it.
+      const shortTail = +end - +start < MIN_RUN && next.segments.length > 0;
+      if (+end > +start && !shortTail) {
+        const seg = { start: iso(start), end: iso(end) };
+        if (next.subject) seg.subject = next.subject;
+        if (next.activity) seg.activity = next.activity;
+        next.segments.push(seg);
+      }
       next.accum = sumSeg(next.segments);
       next.paused = true; next.pausedAt = iso(end);
       return { active: next, stale: false };
@@ -197,6 +205,103 @@
     if (g) s.segments = [{ start: g.start, end: g.end }];
     return s;
   }
-  const api = { stamp, segmentsOf, sumSeg, studySec, studyIntervals, splitSlices, splitByDay, studySecBetween, openSession, applyEvent, finish, migrateActive, migrateSession, cleanSeg };
+  // A run shorter than a displayed minute, or start and end on the same wall-clock minute, is not an interval.
+  function zeroLen(start, end, tz) {
+    const a = parseAt(start), b = parseAt(end);
+    if (!a || !b) return true;
+    const ms = +b - +a;
+    if (!(ms >= MIN_RUN)) return true;
+    const zone = tz && TZ && TZ.valid(tz) ? tz : '';
+    if (!zone) return false;
+    const pa = TZ.parts(a, zone), pb = TZ.parts(b, zone);
+    return pa.y === pb.y && pa.mo === pb.mo && pa.d === pb.d && pa.h === pb.h && pa.mi === pb.mi;
+  }
+  function gapSec(segs) {
+    const s = [];
+    for (const g of segs || []) { const a = parseAt(g && g.start), b = parseAt(g && g.end); if (a && b && +b > +a) s.push({ start: +a, end: +b }); }
+    s.sort((a, b) => a.start - b.start || a.end - b.end);
+    let n = 0;
+    for (let i = 1; i < s.length; i++) if (s[i].start > s[i - 1].end) n += (s[i].start - s[i - 1].end) / 1000;
+    return n;
+  }
+  function byStart(a, b) { return +new Date(a.start) - +new Date(b.start) || +new Date(a.end) - +new Date(b.end); }
+  // Draft check for the editor: nothing is dropped, so a 0-minute row or an overlap can be explained in place.
+  function validateSegments(list, tz) {
+    const rows = Array.isArray(list) ? list : [];
+    const issues = rows.map(() => '');
+    if (!rows.length) return { ok: false, error: 'Keep at least one interval.', issues };
+    const parsed = [];
+    for (let i = 0; i < rows.length; i++) {
+      const g = rows[i], a = parseAt(g && g.start), b = parseAt(g && g.end);
+      if (!a || !b) { issues[i] = 'missing'; continue; }
+      if (+b <= +a) { issues[i] = 'order'; continue; }
+      if (zeroLen(a, b, tz)) { issues[i] = 'zero'; continue; }
+      parsed.push({ i, start: +a, end: +b });
+    }
+    parsed.sort((a, b) => a.start - b.start || a.end - b.end);
+    for (let k = 1; k < parsed.length; k++) {
+      if (parsed[k].start < parsed[k - 1].end) { issues[parsed[k].i] ||= 'overlap'; issues[parsed[k - 1].i] ||= 'overlap'; }
+    }
+    let error = '';
+    if (issues.includes('missing')) error = 'Enter a start and end for each interval.';
+    else if (issues.includes('order')) error = 'Each interval needs an end after its start.';
+    else if (issues.includes('zero')) error = 'An interval can\'t be 0 minutes. Change the times or delete it.';
+    else if (issues.includes('overlap')) error = 'Intervals overlap. Change the times so they don\'t overlap.';
+    else if (!parsed.length) error = 'Keep at least one interval.';
+    return { ok: !error, error, issues };
+  }
+  // Sort, drop 0-minute runs, merge intervals that only touch, and reject any overlap.
+  function normalizeSegments(list, tz) {
+    const raw = [];
+    for (const g of list || []) { const c = cleanSeg(g); if (c && !zeroLen(c.start, c.end, tz)) raw.push(c); }
+    raw.sort(byStart);
+    const out = [];
+    for (const g of raw) {
+      const prev = out[out.length - 1];
+      if (prev && +new Date(g.start) < +new Date(prev.end)) return { ok: false, error: 'Intervals overlap. Change the times so they don\'t overlap.', segments: [] };
+      if (prev && +new Date(g.start) === +new Date(prev.end) && (prev.subject || '') === (g.subject || '') && (prev.activity || '') === (g.activity || '')) { prev.end = g.end; continue; }
+      out.push({ ...g });
+    }
+    if (!out.length) return { ok: false, error: 'Keep at least one interval.', segments: [] };
+    return { ok: true, error: '', segments: out, start: out[0].start, end: out[out.length - 1].end, gapSec: gapSec(out), activeSec: sumSeg(out) };
+  }
+  // Move the window by rewriting the first start and the last end. The runs in between stay put.
+  function trimWindow(segments, start, end, tz) {
+    const segs = [];
+    for (const g of segments || []) { const c = cleanSeg(g); if (c) segs.push({ ...c }); }
+    segs.sort(byStart);
+    const a = parseAt(start), b = parseAt(end);
+    if (!a || !b || +b <= +a) return { ok: false, error: 'Each interval needs an end after its start.', segments: [] };
+    if (!segs.length) return normalizeSegments([{ start: iso(a), end: iso(b) }], tz);
+    const first = segs[0], last = segs[segs.length - 1];
+    const nextFirst = { ...first, start: iso(a) };
+    const nextLast = segs.length === 1 ? { ...nextFirst, end: iso(b) } : { ...last, end: iso(b) };
+    if (zeroLen(nextFirst.start, segs.length === 1 ? nextLast.end : first.end, tz)) return { ok: false, error: 'That start removes the first interval. Edit the intervals instead.', segments: [] };
+    if (segs.length > 1 && zeroLen(last.start, nextLast.end, tz)) return { ok: false, error: 'That end removes the last interval. Edit the intervals instead.', segments: [] };
+    if (+new Date(nextFirst.start) >= +new Date(segs.length === 1 ? nextLast.end : first.end)) return { ok: false, error: 'Each interval needs an end after its start.', segments: [] };
+    if (segs.length > 1 && +new Date(nextLast.end) <= +new Date(last.start)) return { ok: false, error: 'Each interval needs an end after its start.', segments: [] };
+    if (segs.length === 1) segs[0] = nextLast; else { segs[0] = nextFirst; segs[segs.length - 1] = nextLast; }
+    return normalizeSegments(segs, tz);
+  }
+  // A new run inside the largest gap, inset so it does not touch either side, or just after the last run.
+  function suggestSegment(list) {
+    const segs = [];
+    for (const g of list || []) { const a = parseAt(g && g.start), b = parseAt(g && g.end); if (a && b && +b > +a) segs.push({ start: +a, end: +b, subject: g.subject || '', activity: g.activity || '' }); }
+    segs.sort((a, b) => a.start - b.start || a.end - b.end);
+    if (!segs.length) return null;
+    const MIN = 60 * 1000, ceilMin = ms => Math.ceil(ms / MIN) * MIN, floorMin = ms => Math.floor(ms / MIN) * MIN;
+    let best = null;
+    for (let i = 1; i < segs.length; i++) {
+      const gap = segs[i].start - segs[i - 1].end;
+      if (!best || gap > best.gap) best = { gap, after: segs[i - 1].end, before: segs[i].start, subject: segs[i - 1].subject, activity: segs[i - 1].activity };
+    }
+    if (best && best.gap >= 3 * MIN) {
+      const a = ceilMin(best.after + MIN), b = floorMin(best.before - MIN);
+      if (b - a >= MIN) return { start: iso(a), end: iso(b), subject: best.subject, activity: best.activity };
+    }
+    const last = segs[segs.length - 1], start = ceilMin(last.end + 15 * MIN);
+    return { start: iso(start), end: iso(start + 30 * MIN), subject: last.subject, activity: last.activity };
+  }
+  const api = { stamp, segmentsOf, sumSeg, studySec, studyIntervals, splitSlices, splitByDay, studySecBetween, openSession, applyEvent, finish, migrateActive, migrateSession, cleanSeg, gapSec, zeroLen, validateSegments, normalizeSegments, trimWindow, suggestSegment };
   if (typeof module === 'object' && module.exports) module.exports = api; else root.Segments = api;
 })(typeof self !== 'undefined' ? self : this);

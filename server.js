@@ -378,17 +378,24 @@ function createApp(opts = {}) {
     const meta = {}; subs.forEach((n, i) => { meta[n] = ud.subjectMeta[n] || { color: PALETTE[i % PALETTE.length], weeklyGoalMin: 0, credits: 0 }; });
     ud.template = r.id; ud.subjects = subs; ud.subjectMeta = meta; ud.activities = acts; return ud; };
   const ensureActivity = (ud, name) => { if (name && !ud.activities.includes(name)) ud.activities.push(name); };
-  // Segments ride along when the client sends them (import, or an edit that did not move the clock).
-  // A plain manual entry gets one segment covering start→end. Each run is at most 7 days; the whole
-  // window (including pauses) at most 31. A manual entry with no segments still cannot exceed 24h.
-  const cleanSession = j => {
-    const st = new Date(j.start), en = new Date(j.end), span = +en - +st;
-    const segs = [];
-    if (Array.isArray(j.segments)) for (const g of j.segments.slice(0, 200)) { const c = Segments.cleanSeg(g); if (c && +new Date(c.end) - +new Date(c.start) <= 7 * 864e5) segs.push(c); }
-    if (isNaN(span) || !(span > 0) || span > 31 * 864e5 || (!segs.length && span > 864e5)) throw new Error('invalid start/end');
-    const breakSec = Math.round(numIn(j.breakSec || 0, 0, span / 1000));
+  // Segments are the session when the client sends them. They are ordered, 0-minute runs are dropped,
+  // touching runs of the same subject merge, and an overlap is rejected. Start and end then follow the
+  // first and last interval. A plain manual entry with no list still gets one segment and cannot exceed 24h.
+  // Each run is at most 7 days; the whole window (including pauses) at most 31.
+  const cleanSession = (j, tz) => {
+    let st = new Date(j.start), en = new Date(j.end), segs = null;
+    if (Array.isArray(j.segments)) {
+      const norm = Segments.normalizeSegments(j.segments.slice(0, 200), tz);
+      if (!norm.ok) throw new Error(norm.error);
+      for (const g of norm.segments) if (+new Date(g.end) - +new Date(g.start) > 7 * 864e5) throw new Error('invalid start/end');
+      segs = norm.segments; st = new Date(norm.start); en = new Date(norm.end);
+    }
+    const span = +en - +st;
+    if (isNaN(span) || !(span > 0) || span > 31 * 864e5 || (!segs && span > 864e5)) throw new Error('invalid start/end');
+    let breakSec = Math.round(numIn(j.breakSec || 0, 0, span / 1000));
+    if (segs && Segments.gapSec(segs) > 0) breakSec = 0; // the gaps are the break; study time is the intervals themselves
     const out = { subject: str(j.subject || 'Other', 60), activity: str(j.activity, 60), note: str(j.note, 1000), start: st.toISOString(), end: en.toISOString(), breakSec,
-      segments: segs.length ? segs : [{ start: st.toISOString(), end: en.toISOString() }] };
+      segments: segs && segs.length ? segs : [{ start: st.toISOString(), end: en.toISOString() }] };
     for (const k of ['focus', 'progress']) out[k] = j[k] ? Math.round(numIn(j[k], 1, 5)) : null;
     if (j.mode) out.mode = ['stopwatch', 'pomodoro', 'countdown', 'manual'].includes(j.mode) ? j.mode : 'manual';
     return out;
@@ -685,10 +692,16 @@ function createApp(opts = {}) {
         // While paused, the open interval is already closed: end is that pause, not this request.
         const at = a.paused ? new Date(a.pausedAt || a.start) : timerAt(a.start);
         const fin = Segments.finish(a, at);
-        const secs = fin && !fin.stale ? fin.sec : (a.accum || 0);
+        const norm = fin && !fin.stale ? Segments.normalizeSegments(fin.segments || [], ud.settings && ud.settings.timezone) : null;
+        // A lone short run is still a session when it clears the minimum. normalizeSegments drops it as 0 minutes,
+        // which is right for an edit, but the timer stop is what decides that minimum.
+        const segs = norm && norm.ok ? norm.segments : (fin && !fin.stale ? fin.segments : []);
+        const start = norm && norm.ok ? norm.start : (segs[0] && segs[0].start);
+        const end = norm && norm.ok ? norm.end : (segs.length ? segs[segs.length - 1].end : null);
+        const secs = norm && norm.ok ? norm.activeSec : (fin && !fin.stale ? fin.sec : 0);
         let session = null;
-        if (fin && !fin.stale && secs >= minSessionSec && fin.start && fin.end) {
-          session = { id: ud.nextId++, subject: a.subject, activity: a.activity || '', note: a.note, start: fin.start, end: fin.end, breakSec: 0, segments: fin.segments, mode: a.mode || 'stopwatch',
+        if (fin && !fin.stale && secs >= minSessionSec && start && end) {
+          session = { id: ud.nextId++, subject: a.subject, activity: a.activity || '', note: a.note, start, end, breakSec: 0, segments: segs, mode: a.mode || 'stopwatch',
             focus: j.focus ? Math.round(numIn(j.focus, 1, 5)) : null, progress: j.progress ? Math.round(numIn(j.progress, 1, 5)) : null };
           ud.sessions.push(session); ensureSubject(ud, a.subject); ensureActivity(ud, a.activity); }
         if (session) rewardReferral(user); ud.active = null; save(); return send(res, 200, { ok: true, session });
@@ -697,13 +710,13 @@ function createApp(opts = {}) {
 
       // ---- sessions ----
       if (p === '/api/sessions' && M === 'GET') return send(res, 200, ud.sessions);
-      if (p === '/api/sessions' && M === 'POST') { const s = { id: ud.nextId++, mode: 'manual', ...cleanSession(j) }; ud.sessions.push(s); ensureSubject(ud, s.subject); ensureActivity(ud, s.activity); rewardReferral(user); save(); return send(res, 200, s); }
+      if (p === '/api/sessions' && M === 'POST') { const s = { id: ud.nextId++, mode: 'manual', ...cleanSession(j, ud.settings && ud.settings.timezone) }; ud.sessions.push(s); ensureSubject(ud, s.subject); ensureActivity(ud, s.activity); rewardReferral(user); save(); return send(res, 200, s); }
       if (p === '/api/sessions/bulk' && M === 'POST') {
         const ids = new Set((Array.isArray(j.ids) ? j.ids : []).map(Number)), hit = ud.sessions.filter(s => ids.has(s.id));
         if (j.action === 'delete') { ud.sessions = ud.sessions.filter(s => !ids.has(s.id)); save(); return send(res, 200, { deleted: hit.length, removed: hit }); }
         if (j.action === 'update') { const set = {}; if (j.set?.subject) set.subject = str(j.set.subject, 60); if (j.set?.activity !== undefined) set.activity = str(j.set.activity, 60);
           hit.forEach(s => Object.assign(s, set)); ensureSubject(ud, set.subject); ensureActivity(ud, set.activity); save(); return send(res, 200, { updated: hit.length }); }
-        if (j.action === 'restore') { let n = 0; for (const s of Array.isArray(j.sessions) ? j.sessions.slice(0, 1000) : []) { try { ud.sessions.push({ id: ud.nextId++, ...cleanSession(s), ...(s.extUid ? { extUid: str(s.extUid, 210) } : {}) }); n++; } catch { /* skip */ } } save(); return send(res, 200, { restored: n }); }
+        if (j.action === 'restore') { let n = 0; for (const s of Array.isArray(j.sessions) ? j.sessions.slice(0, 1000) : []) { try { ud.sessions.push({ id: ud.nextId++, ...cleanSession(s, ud.settings && ud.settings.timezone), ...(s.extUid ? { extUid: str(s.extUid, 210) } : {}) }); n++; } catch { /* skip */ } } save(); return send(res, 200, { restored: n }); }
         return send(res, 400, { error: 'action must be delete, update or restore' });
       }
       let m = /^\/api\/sessions\/(\d+)$/.exec(p);
@@ -711,12 +724,20 @@ function createApp(opts = {}) {
         const i = ud.sessions.findIndex(s => s.id === +m[1]); if (i < 0) return send(res, 404, { error: 'not found' });
         if (M === 'DELETE') { const [gone] = ud.sessions.splice(i, 1); save(); return send(res, 200, { ok: true, removed: gone }); }
         if (M === 'PUT') {
-          const prev = ud.sessions[i], next = cleanSession({ ...prev, ...j });
-          // The edit form only has minute precision. A save that did not move start/end keeps the measured segments.
-          // Moving either time replaces them with one interval over the new window.
-          const moved = (j.start !== undefined && Math.abs(+new Date(next.start) - +new Date(prev.start)) >= 60000) || (j.end !== undefined && Math.abs(+new Date(next.end) - +new Date(prev.end)) >= 60000);
-          if (moved) next.segments = [{ start: next.start, end: next.end }];
-          else if (!Array.isArray(j.segments) && Array.isArray(prev.segments) && prev.segments.length) { next.start = new Date(prev.start).toISOString(); next.end = new Date(prev.end).toISOString(); next.segments = prev.segments; }
+          const prev = ud.sessions[i], tz = ud.settings && ud.settings.timezone;
+          const moved = (j.start !== undefined && Math.abs(+new Date(j.start) - +new Date(prev.start)) >= 60000) || (j.end !== undefined && Math.abs(+new Date(j.end) - +new Date(prev.end)) >= 60000);
+          let merged = { ...prev, ...j };
+          // A save that names intervals uses that list. Moving only the session clock trims or extends
+          // the first start and the last end, and leaves the runs in between. A note edit keeps them.
+          if (!Array.isArray(j.segments)) {
+            if (moved) {
+              const base = Array.isArray(prev.segments) && prev.segments.length ? prev.segments : [{ start: prev.start, end: prev.end }];
+              const trimmed = Segments.trimWindow(base, j.start !== undefined ? j.start : prev.start, j.end !== undefined ? j.end : prev.end, tz);
+              if (!trimmed.ok) throw new Error(trimmed.error);
+              merged = { ...merged, start: trimmed.start, end: trimmed.end, segments: trimmed.segments };
+            } else if (Array.isArray(prev.segments) && prev.segments.length) { merged.segments = prev.segments; merged.start = prev.start; merged.end = prev.end; }
+          }
+          const next = cleanSession(merged, tz);
           Object.assign(prev, next); ensureSubject(ud, prev.subject); ensureActivity(ud, prev.activity); save(); return send(res, 200, prev);
         }
         return send(res, 405, { error: 'method' });

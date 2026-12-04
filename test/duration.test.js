@@ -116,5 +116,5 @@ test('duration picker is wired into every duration surface and the shell cache',
   assert.match(app, /name: 'durm'/);
   assert.match(app, /dayStartMinute: day\.minute/);
   assert.match(html, /src="\/html-duration-picker\.js"/); assert.match(html, /src="\/duration\.js"/);
-  assert.match(sw, /studyhertz-shell-v183/); assert.match(sw, /'\/html-duration-picker\.js'/);
+  assert.match(sw, /studyhertz-shell-v184/); assert.match(sw, /'\/html-duration-picker\.js'/);
 });
