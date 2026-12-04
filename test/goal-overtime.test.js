@@ -87,14 +87,14 @@ test('under the goal, a missing goal, and bad numbers draw no gold', () => {
 test('the timer tints the today line and paints gold only on the daily-goal ring', () => {
   const tick = js.slice(js.indexOf('function tick()'), js.indexOf('// Now-studying card'));
   const sample = js.slice(js.indexOf('function ringSample('), js.indexOf('function ringPlan('));
-  assert.match(sample, /let mode = 'goal', scale = \+ST\.goalSec \|\| 0, goalRing = true/);
+  assert.match(sample, /let mode = 'goal', scale = goalSecNow\(now\), goalRing = true/);
   assert.match(sample, /a && a\.targetSec\) \{[\s\S]*?goalRing = false/);
   assert.match(sample, /phase === 'break'\) \{[\s\S]*?goalRing = false/);
   assert.match(sample, /mode = 'target'/);
   assert.match(sample, /mode = 'break'/);
-  assert.match(tick, /const ot = goalRing \? goalOvertime\(today, ST\.goalSec\)/);
+  assert.match(tick, /const ot = goalRing \? goalOvertime\(today, goalForRing\)/);
   assert.match(tick, /paintGoalGold\(ot, grow\)/);
-  assert.match(tick, /goalEl\.textContent = ST\.goalSec \? `\$\{fmtH\(today\)\} of \$\{fmtH\(ST\.goalSec\)\} today` : `\$\{fmtH\(today\)\} today`/);
+  assert.match(tick, /goalEl\.textContent = goalForRing \? `\$\{fmtH\(today\)\} of \$\{fmtH\(goalForRing\)\} today` : `\$\{fmtH\(today\)\} today`/);
   assert.match(tick, /goalEl\.classList\.toggle\('goal-over', over\)/);
   assert.match(tick, /over goal/);
   assert.match(tick, /animLevel\(\) >= 2/);
@@ -124,5 +124,5 @@ test('gold is inset and thinner than the accent, uses trophy gold, and follows m
   assert.match(css, /\[data-anim="0"\] \.tring\.goal-shimmer::after,\[data-anim="1"\] \.tring\.goal-shimmer::after\{animation:none;display:none\}/);
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{\.tring \.t-gold-svg circle\{transition:none\}\.tring\.goal-shimmer::after\{animation:none;display:none\}/);
   assert.match(css, /\.tring \.t-comet-svg circle\{r:88px/); // comet hairline unchanged
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v182/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v184/);
 });

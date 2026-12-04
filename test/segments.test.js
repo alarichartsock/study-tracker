@@ -131,7 +131,7 @@ test('a stored session with no segments gains one on the next read', async t => 
   assert.equal(stats.secs(read), 3600);
 });
 
-test('editing the clock collapses to one segment; a note edit keeps the runs', async t => {
+test('editing the clock trims the first interval; a note edit keeps the runs', async t => {
   const app = await start(); t.after(app.close); const c = app.admin;
   const t0 = Date.now() - 5 * 3600e3;
   await c('/api/timer/start', 'POST', { subject: 'CARS', at: iso(t0) });
@@ -147,10 +147,120 @@ test('editing the clock collapses to one segment; a note edit keeps the runs', a
   assert.equal(stats.secs(noted), 25 * 60);
   const moved = iso(+new Date(session.start) + 5 * 60e3);
   const edited = (await c('/api/sessions/' + session.id, 'PUT', { start: moved, end: session.end })).body;
-  assert.equal(edited.segments.length, 1);
+  assert.equal(edited.segments.length, 2, 'the second run stays');
   assert.equal(edited.segments[0].start, moved);
-  assert.equal(edited.segments[0].end, session.end);
+  assert.equal(edited.segments[0].end, iso(t0 + 10 * 60e3));
+  assert.equal(edited.segments[1].start, session.segments[1].start);
+  assert.equal(edited.segments[1].end, session.segments[1].end);
   assert.equal(edited.start, moved);
+  assert.equal(edited.end, session.end);
+  assert.equal(stats.secs(edited), 20 * 60);
+  const cut = await c('/api/sessions/' + session.id, 'PUT', { start: iso(t0 + 15 * 60e3), end: session.end });
+  assert.equal(cut.status, 400);
+  assert.match(cut.body.error, /first interval/i);
+  const kept = (await c('/api/sessions')).body.find(s => s.id === session.id);
+  assert.equal(kept.start, moved, 'a rejected trim does not save');
+});
+
+test('stopping right after resume does not store a zero-length interval', async t => {
+  const app = await start(); t.after(app.close); const c = app.admin;
+  const t0 = Date.now() - 3 * 3600e3;
+  await c('/api/timer/start', 'POST', { subject: 'CARS', at: iso(t0) });
+  await c('/api/timer/pause', 'POST', { at: iso(t0 + 10 * 60e3) });
+  await c('/api/timer/start', 'POST', { at: iso(t0 + 20 * 60e3) });
+  const session = (await c('/api/timer/stop', 'POST', { at: iso(t0 + 20 * 60e3 + 5e3) })).body.session;
+  assert.equal(session.segments.length, 1);
+  assert.equal(session.segments[0].start, iso(t0));
+  assert.equal(session.segments[0].end, iso(t0 + 10 * 60e3));
+  assert.equal(session.end, iso(t0 + 10 * 60e3));
+  assert.equal(stats.secs(session), 10 * 60);
+  const again = Segments.applyEvent(Segments.applyEvent(null, 'start', new Date(t0), { subject: 'CARS' }).active, 'pause', new Date(t0 + 10 * 60e3)).active;
+  const resumed = Segments.applyEvent(again, 'resume', new Date(t0 + 20 * 60e3)).active;
+  const stopped = Segments.finish(resumed, new Date(t0 + 20 * 60e3 + 200));
+  assert.equal(stopped.segments.length, 1);
+  assert.equal(stopped.segments[0].end, iso(t0 + 10 * 60e3));
+});
+
+test('normalizeSegments drops a 0-minute run, merges a touch, and rejects an overlap', () => {
+  const tz = 'UTC';
+  const a = '2026-10-01T16:00:00.000Z', b = '2026-10-01T17:00:00.000Z', d = '2026-10-01T18:00:00.000Z';
+  const merged = Segments.normalizeSegments([{ start: a, end: b }, { start: b, end: d, subject: '' }], tz);
+  assert.equal(merged.ok, true);
+  assert.equal(merged.segments.length, 1);
+  assert.equal(merged.start, a);
+  assert.equal(merged.end, d);
+  assert.equal(merged.gapSec, 0);
+  assert.equal(merged.activeSec, 2 * 3600);
+  const kept = Segments.normalizeSegments([{ start: a, end: b, subject: 'CARS' }, { start: b, end: d, subject: 'Bio/Biochem' }], tz);
+  assert.equal(kept.segments.length, 2, 'a different subject does not merge');
+  const gap = Segments.normalizeSegments([{ start: a, end: b }, { start: '2026-10-01T17:30:00.000Z', end: d }], tz);
+  assert.equal(gap.ok, true);
+  assert.equal(gap.segments.length, 2);
+  assert.equal(gap.gapSec, 30 * 60);
+  assert.equal(gap.start, a);
+  assert.equal(gap.end, d);
+  const over = Segments.normalizeSegments([{ start: a, end: d }, { start: b, end: '2026-10-01T17:30:00.000Z' }], tz);
+  assert.equal(over.ok, false);
+  assert.match(over.error, /overlap/i);
+  const dropped = Segments.normalizeSegments([{ start: a, end: b }, { start: '2026-10-01T18:00:00.000Z', end: '2026-10-01T18:00:20.000Z' }], tz);
+  assert.equal(dropped.ok, true);
+  assert.equal(dropped.segments.length, 1);
+  assert.equal(dropped.end, b);
+  const sameMinute = Segments.normalizeSegments([{ start: '2026-10-01T19:25:05.000Z', end: '2026-10-01T19:25:50.000Z' }], tz);
+  assert.equal(sameMinute.ok, false, '07:25–07:25 is not an interval');
+  const cross = Segments.normalizeSegments([{ start: '2026-10-01T23:30:00.000Z', end: '2026-10-02T00:45:00.000Z' }], tz);
+  assert.equal(cross.ok, true);
+  assert.equal(cross.activeSec, 75 * 60);
+  const bad = Segments.validateSegments([{ start: a, end: d }, { start: b, end: '2026-10-01T17:15:00.000Z' }], tz);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.issues[0], 'overlap');
+  assert.equal(bad.issues[1], 'overlap');
+  const zero = Segments.validateSegments([{ start: a, end: a }], tz);
+  assert.equal(zero.ok, false);
+  assert.match(zero.error, /end after its start|0 minutes/);
+  const touch = Segments.validateSegments([{ start: a, end: b }, { start: b, end: d }], tz);
+  assert.equal(touch.ok, true, 'touching is allowed');
+  const sug = Segments.suggestSegment([{ start: a, end: b }, { start: '2026-10-01T19:00:00.000Z', end: '2026-10-01T20:00:00.000Z' }]);
+  assert.equal(sug.start, '2026-10-01T17:01:00.000Z');
+  assert.equal(sug.end, '2026-10-01T18:59:00.000Z');
+  const after = Segments.suggestSegment([{ start: a, end: b }]);
+  assert.equal(after.start, '2026-10-01T17:15:00.000Z');
+  assert.equal(after.end, '2026-10-01T17:45:00.000Z');
+  const trimmed = Segments.trimWindow([{ start: a, end: b }, { start: '2026-10-01T17:30:00.000Z', end: d }], '2026-10-01T16:10:00.000Z', d, tz);
+  assert.equal(trimmed.ok, true);
+  assert.equal(trimmed.segments[0].start, '2026-10-01T16:10:00.000Z');
+  assert.equal(trimmed.segments[1].end, d);
+  assert.equal(trimmed.start, '2026-10-01T16:10:00.000Z');
+});
+
+test('the API rejects an overlap and drops a zero-length interval on create and update', async t => {
+  const app = await start(); t.after(app.close); const c = app.admin;
+  const a = '2026-10-01T16:00:00.000Z', b = '2026-10-01T17:00:00.000Z', c2 = '2026-10-01T17:30:00.000Z', d = '2026-10-01T18:30:00.000Z';
+  const over = await c('/api/sessions', 'POST', { subject: 'CARS', start: a, end: d, segments: [{ start: a, end: d }, { start: b, end: c2 }] });
+  assert.equal(over.status, 400);
+  assert.match(over.body.error, /overlap/i);
+  assert.equal((await c('/api/sessions')).body.length, 0);
+  const made = await c('/api/sessions', 'POST', { subject: 'CARS', start: a, end: '2026-10-01T18:00:20.000Z', breakSec: 600, segments: [{ start: a, end: b }, { start: '2026-10-01T18:00:00.000Z', end: '2026-10-01T18:00:20.000Z' }] });
+  assert.equal(made.status, 200);
+  assert.equal(made.body.segments.length, 1);
+  assert.equal(made.body.start, a);
+  assert.equal(made.body.end, b);
+  assert.equal(made.body.breakSec, 600, 'one remaining interval keeps an explicit break');
+  const none = await c('/api/sessions', 'POST', { subject: 'CARS', start: a, end: a, segments: [{ start: a, end: '2026-10-01T16:00:10.000Z' }] });
+  assert.equal(none.status, 400);
+  assert.match(none.body.error, /at least one interval/i);
+  const edited = await c('/api/sessions/' + made.body.id, 'PUT', { segments: [{ start: a, end: b, subject: 'CARS' }, { start: c2, end: d, subject: 'CARS' }], note: 'split' });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.segments.length, 2);
+  assert.equal(edited.body.start, a);
+  assert.equal(edited.body.end, d);
+  assert.equal(edited.body.breakSec, 0, 'the gap is the break, not a second subtraction');
+  assert.equal(stats.secs(edited.body), 2 * 3600);
+  assert.equal(Segments.gapSec(edited.body.segments), 30 * 60);
+  const again = await c('/api/sessions/' + made.body.id, 'PUT', { segments: [{ start: a, end: d }, { start: b, end: c2 }] });
+  assert.equal(again.status, 400);
+  const kept = (await c('/api/sessions')).body.find(s => s.id === made.body.id);
+  assert.equal(kept.segments.length, 2);
 });
 
 test('hour-of-day and early/late trophies follow active segments, not the pause', () => {
@@ -190,7 +300,7 @@ test('a client pause stamp survives a reload in the persisted timer mirror', () 
   assert.match(js, /shTimer/);
   assert.match(js, /flushTimerQueue/);
   assert.match(js, /Active intervals/);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v182/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v184/);
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /'\/segments\.js'/);
   const names = ['timerAt', 'timerSlot', 'timerQueue', 'timerQueueSave', 'timerRemember', 'timerRecall'];
   const src = names.map(n => { const s = js.indexOf('function ' + n + '('); const open = js.indexOf('{', s); let d = 0;
