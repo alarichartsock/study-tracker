@@ -403,7 +403,8 @@ test('tab favicon follows the accent; Safari snapshots a same-origin SVG before 
   assert.match(wash[0], /rgb\(from var\(--wp3\) r g b \/ 0\)/); assert.doesNotMatch(wash[0], /transparent|filter:/);
   assert.match(css, /body:has\(#app:not\(\.hid\)\) \.wallpaper:not\(\.mix\) i\{display:none\}/);
   assert.doesNotMatch(css, /body:has\(#app:not\(\.hid\)\)\{overflow-x:clip/);
-  assert.match(css, /html,body\{[^}]*overflow-x:hidden/);
+  assert.match(css, /html\{overflow-x:clip/);
+  assert.doesNotMatch(css, /html,body\{[^}]*overflow-x:(hidden|clip)/);
   assert.match(css, /html\.ios\{--wash-edge:color-mix\(in srgb, var\(--wp2\)/);
   assert.match(css, /html\.ios:has\(#app:not\(\.hid\)\),html\.ios:has\(#app:not\(\.hid\)\) body\{background-color:var\(--wash-edge\);background-image:/);
   assert.match(css, /background-size:100% 100vh/);

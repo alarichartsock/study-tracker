@@ -169,8 +169,10 @@ textarea{padding:10px 12px;font-size:var(--control-fs);line-height:1.45;box-sizi
 --glass:rgba(255,255,255,.48);--glass-strong:rgba(255,255,255,.78);--glass-edge:rgba(255,255,255,.85);--glass-hi:rgba(255,255,255,.6);--shadow:0 10px 30px rgba(30,40,90,.12),0 1px 2px rgba(30,40,90,.08);
 --wp1:#a5b4fc;--wp2:#67e8f9;--wp3:#f9a8d4;
 --gold:#b8860b;--gold-2:#c49212;--gold-3:#e6b422;--gold-ink:#8a6208}
-html,body{font-family:var(--font);background:var(--bg);-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent;overflow-x:hidden;max-width:100%}
-html{overscroll-behavior-x:none}
+html,body{font-family:var(--font);background:var(--bg);-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent;max-width:100%}
+/* Clip horizontal overflow on html only. overflow-x:hidden on html and body computes overflow-y to auto,
+   which stops the header from sticking. Do not clip body: that cuts the iOS wash. */
+html{overflow-x:clip;overscroll-behavior-x:none}
 body{min-height:100vh;min-height:100dvh}
 .wallpaper{position:fixed;inset:0;z-index:-1;overflow:hidden;background:var(--bg)}
 .wallpaper i{position:absolute;width:60vmax;height:60vmax;border-radius:50%;filter:blur(80px);opacity:.55}

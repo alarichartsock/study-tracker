@@ -127,8 +127,10 @@ async function runWidth(browser, bname, w) {
     await page.evaluate(() => document.querySelector('#nav button[data-v="trophy"]').click()); await page.waitForTimeout(600);
     const cats = await page.evaluate(() => [...document.querySelectorAll('.ach-cats button')].map(b => b.dataset.v));
     for (const c of cats) { await page.evaluate(c => document.querySelector(`.ach-cats button[data-v="${c}"]`).click(), c); await page.waitForTimeout(350); await check('trophy-' + c, c === 'focus' || c === 'mine'); }
-    // 3D trophies: thumbnails render non-blank pixels; the viewer opens a live non-blank canvas
-    { await page.evaluate(() => { document.querySelector('.ach-cats button[data-v="all"]').click(); }); await page.waitForTimeout(400);
+    // Line-art trophies have no WebGL thumbnail. The 3D checks apply only where a spec canvas is still used.
+    { const specN = await page.locator('.trophy .t-ic[data-spec]').count();
+      if (!specN) note(tag0 + ' trophy art', await page.evaluate(() => document.querySelectorAll('.trophy .t-art svg').length ? [] : ['no trophy artwork']));
+      else { await page.evaluate(() => { document.querySelector('.ach-cats button[data-v="all"]').click(); }); await page.waitForTimeout(400);
       await page.evaluate(() => document.querySelector('.ach-filter button[data-v="all"]').click()); await page.waitForTimeout(500);
       await page.locator('.trophy .t-ic[data-spec]').first().scrollIntoViewIfNeeded(); await page.waitForFunction(() => document.querySelector('canvas.t3d') || window.__t3dFallback, null, { timeout: 15000 }).catch(() => {});
       await page.waitForTimeout(600);
@@ -198,7 +200,7 @@ async function runWidth(browser, bname, w) {
         if (await page.locator('.tour').count()) { f.push('tour still open after skipping setup'); await page.evaluate(() => tourEnd(false)); await page.waitForTimeout(800); }
         if (seen < N) f.push('saw ' + seen + ' of ' + N + ' steps');
         if (!await page.evaluate(async () => (await api('/api/achievements')).global.find(a => a.id === 'onboard')?.earned)) f.push('Ready Room not earned after the tour');
-        await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.evaluate(() => { achBusy = false; go('trophy'); }); await page.waitForTimeout(900); note(tag0 + ' welcome tour', f); } }
+        await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.evaluate(() => { achBusy = false; go('trophy'); }); await page.waitForTimeout(900); note(tag0 + ' welcome tour', f); } } }
     for (const f of ['earned', 'locked', 'all']) { await page.evaluate(f => document.querySelector(`.ach-filter button[data-v="${f}"]`).click(), f); await page.waitForTimeout(450); await check('trophy-filter-' + f, false); }
     // add-session sheet
     await page.evaluate(() => document.getElementById('addBtn').click()); await page.waitForTimeout(600);
@@ -242,7 +244,7 @@ async function runWidth(browser, bname, w) {
     await ctx.close(); console.log(bname + '@' + w + ' done in ' + Math.round((Date.now() - t0) / 1000) + 's');
 }
 const T = +process.env.UI_TASK_TIMEOUT || 8 * 60e3, CONC = +process.env.UI_CONCURRENCY || 4;
-for (const bname of BROWSERS) { const browser = await pw[bname].launch(), queue = [...WIDTHS];
+for (const bname of BROWSERS) { const browser = await pw[bname].launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}), queue = [...WIDTHS];
   await Promise.all([...Array(Math.min(CONC, queue.length))].map(async () => { for (let w; (w = queue.shift()) !== undefined;) {
     let timer; try { await Promise.race([runWidth(browser, bname, w), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('timed out after ' + T / 1000 + 's')), T); })]); }
     catch (e) { failures.push(bname + '@' + w + ': run error: ' + String(e && e.message || e).split('\n')[0]); console.log('RUNERR', bname, w, String(e && e.message || e).slice(0, 1500)); } finally { clearTimeout(timer); } } }));
