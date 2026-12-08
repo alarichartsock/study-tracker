@@ -88,7 +88,7 @@ test('stats activity, weekday and hour bars stack by subject color', () => {
   assert.match(js, /bars\(c\.bySubject, c\.total, color\)\}/); assert.match(js, /<span>Medals<\/span>/);
   assert.match(js, /const enter = \(!render\.painted \|\| render\.view !== view\) && !render\.suppressEnter/);
   assert.match(css, /\.bar\.segs\{display:flex\}/); assert.doesNotMatch(css, /\.bar\.segs\{[^}]*animation/); assert.match(css, /\.stack \.hcol-bar i:last-child\{border-radius:3px 3px 0 0\}/);
-  assert.match(pub('sw.js'), /studyhertz-shell-v182/);
+  assert.match(pub('sw.js'), /studyhertz-shell-v184/);
 });
 
 test('study momentum chart stacks cumulative hours in each subject color', () => {
@@ -127,7 +127,7 @@ test('study momentum chart stacks cumulative hours in each subject color', () =>
   assert.match(js, /function cumHi\(block, name\)/); assert.match(js, /block\.dataset\.pin/); assert.match(js, /e\.pointerType !== 'mouse'/);
   assert.match(css, /\.cum-block\[data-hi\] \.cum-band/); assert.match(css, /@keyframes cum-draw/);
   assert.match(css, /html:not\(\[data-anim="0"\]\) \.cum-draw/); assert.match(css, /prefers-reduced-motion:reduce\)\{\.cum-draw\{animation:none/);
-  assert.match(css, /\[data-anim="0"\] \.cum-draw/); assert.match(pub('sw.js'), /studyhertz-shell-v182/);
+  assert.match(css, /\[data-anim="0"\] \.cum-draw/); assert.match(pub('sw.js'), /studyhertz-shell-v184/);
   assert.match(js, /Study momentum/); assert.match(js, /No study time in this range/);
   assert.match(js, /aria-label="Study momentum, cumulative study hours by subject"/);
   assert.match(js, /setInterval\(\(\) => \{ if \(ME && !document\.hidden && !\$\('dlg'\)\.open && view === 'stats'\) refresh\(\)\.catch\(\(\) => \{\}\); \}, 30000\)/);
@@ -403,7 +403,8 @@ test('tab favicon follows the accent; Safari snapshots a same-origin SVG before 
   assert.match(wash[0], /rgb\(from var\(--wp3\) r g b \/ 0\)/); assert.doesNotMatch(wash[0], /transparent|filter:/);
   assert.match(css, /body:has\(#app:not\(\.hid\)\) \.wallpaper:not\(\.mix\) i\{display:none\}/);
   assert.doesNotMatch(css, /body:has\(#app:not\(\.hid\)\)\{overflow-x:clip/);
-  assert.match(css, /html,body\{[^}]*overflow-x:hidden/);
+  assert.match(css, /html\{overflow-x:clip/);
+  assert.doesNotMatch(css, /html,body\{[^}]*overflow-x:(hidden|clip)/);
   assert.match(css, /html\.ios\{--wash-edge:color-mix\(in srgb, var\(--wp2\)/);
   assert.match(css, /html\.ios:has\(#app:not\(\.hid\)\),html\.ios:has\(#app:not\(\.hid\)\) body\{background-color:var\(--wash-edge\);background-image:/);
   assert.match(css, /background-size:100% 100vh/);
@@ -497,7 +498,7 @@ test('timer ring copy wraps inside the stroke and the clock scales with the ring
   assert.doesNotMatch(fn, /ellipsis|line-clamp|textOverflow|slice\(0,/);
   const tickSrc = app.slice(app.indexOf('function tick()'), app.indexOf('// Now-studying card'));
   assert.ok(tickSrc.indexOf('fitRingText()') > tickSrc.indexOf('tSubLbl'));
-  assert.match(pub('sw.js'), /studyhertz-shell-v182/);
+  assert.match(pub('sw.js'), /studyhertz-shell-v184/);
 });
 
 test('settings subject rows keep the name on the left and the weekly goal with the buttons', () => {

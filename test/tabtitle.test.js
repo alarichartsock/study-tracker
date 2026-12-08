@@ -23,7 +23,7 @@ function sliceFn(src, name) {
 
 const padLine = js.match(/const pad = n => String\(n\)\.padStart\(2, '0'\);/)[0];
 const fmtLine = js.match(/const fmtClock = s => \{ s = Math\.max\(0, Math\.floor\(s\)\); return `\$\{Math\.floor\(s \/ 3600\)\}:\$\{pad\(Math\.floor\(s \/ 60\) % 60\)\}:\$\{pad\(s % 60\)\}`; \};/)[0];
-const titleFns = ['fmtHM', 'tabTitlePrefs', 'titleDayShift', 'activeStudySec', 'savedStudySec', 'todayStudySec', 'titleExtra', 'tabTitleFor', 'syncTabTitle'].map(n => sliceFn(js, n)).join('\n');
+const titleFns = ['fmtHM', 'tabTitlePrefs', 'titleDayShift', 'studyDaySpec', 'activeStudySec', 'savedStudySec', 'todayStudySec', 'titleExtra', 'tabTitleFor', 'syncTabTitle'].map(n => sliceFn(js, n)).join('\n');
 global.TZ = require('../public/tz.js');
 global.Segments = Segments;
 
@@ -192,7 +192,7 @@ test('title sync is not tied to the timer view and wakes on visibility, focus, p
   const clock = js.slice(js.indexOf('function tabTitleFor'), js.indexOf('ACT.mode'));
   assert.doesNotMatch(clock, /location\.reload|shTabReload/);
   assert.doesNotMatch(clock, /accentFavicon|favSvg/); // favicon stays on the accent path
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v182/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v184/);
   assert.match(js, /addEventListener\('pageshow', pinIosWash\)/); // mobile Safari wash fix stays
   assert.match(js, /armTabClock\(\); armDayTitle\(\);/);
 });
@@ -283,9 +283,9 @@ test('the title follows session edits and the app-day boundary without waiting f
   assert.equal(document.title, '0:00 today — StudyHertz');
   const mid = Date.parse('2026-11-16T08:40:00.000Z'); // 00:40 PST, after a 00:30 day start
   S.settings.dayStartMinute = 30;
-  S.sessions = [{ start: '2026-11-16T08:10:00.000Z', end: '2026-11-16T09:10:00.000Z', breakSec: 0 }]; // 00:10 PST, still the previous app day
+  S.sessions = [{ start: '2026-11-16T08:10:00.000Z', end: '2026-11-16T09:10:00.000Z', breakSec: 0 }]; // 00:10–01:10 PST, day starts 00:30: 40m is today
   sync(mid, true);
-  assert.equal(document.title, '0:00 today — StudyHertz');
+  assert.equal(document.title, '0:40 today — StudyHertz');
   S.sessions = [{ start: '2026-11-16T08:40:00.000Z', end: '2026-11-16T09:40:00.000Z', breakSec: 0 }];
   sync(mid, true);
   assert.equal(document.title, '1:00 today — StudyHertz');

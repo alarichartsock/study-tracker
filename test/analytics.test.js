@@ -13,7 +13,7 @@ test('report: totals, averages, best day/week/month, weekday & hour buckets', ()
   assert.equal(r.byHour[23], 3600); assert.equal(r.byHour[0], 1800); // 23:00-00:30 split across hours
   assert.equal(r.byActivity.Flashcards, 5400); assert.equal(r.byActivity.Unspecified, 9000);
   assert.equal(r.matrix.activitySubject.Flashcards['Bio/Biochem'], 5400); assert.ok(r.matrix.subjectWeek.CARS['2026-W43']);
-  assert.equal(r.byWeekdaySubject[0].CARS, 7200); assert.equal(r.byWeekdaySubject[1]['Bio/Biochem'], 5400); assert.equal(r.byWeekdaySubject[2].CARS, 1800);
+  assert.equal(r.byWeekdaySubject[0].CARS, 7200); assert.equal(r.byWeekdaySubject[1]['Bio/Biochem'], 3600); assert.equal(r.byWeekdaySubject[2]['Bio/Biochem'], 1800); assert.equal(r.byWeekdaySubject[2].CARS, 1800); // 23:00–00:30 is 60m Tuesday and 30m Wednesday
   assert.equal(r.byHourSubject[23]['Bio/Biochem'], 3600); assert.equal(r.byHourSubject[0]['Bio/Biochem'], 1800); // same split as byHour, kept on the subject
   assert.equal(r.byHourSubject[9].CARS, 3600); assert.equal(r.byHourSubject[10].CARS, 3600); assert.equal(r.byHourSubject[14].CARS, 1800);
   for (let i = 0; i < 7; i++) assert.equal(Object.values(r.byWeekdaySubject[i]).reduce((s, n) => s + n, 0), r.byWeekday[i], 'weekday ' + i);

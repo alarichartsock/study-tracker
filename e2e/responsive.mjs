@@ -19,8 +19,11 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const BASE = 'http://127.0.0.1:' + server.address().port;
 let cookie = '';
 const api = async (p, method = 'GET', body) => { const r = await fetch(BASE + p, { method, headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
-  const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0]; return r.json().catch(() => null); };
-await api('/api/register', 'POST', { agree: true, birthYear: 1990, username: 'uitest', password: 'ui-test-pass-123' });
+  const set = typeof r.headers.getSetCookie === 'function' ? r.headers.getSetCookie() : (r.headers.get('set-cookie') ? [r.headers.get('set-cookie')] : []);
+  const sid = set.map(c => c.split(';')[0]).find(c => c.startsWith('sid=') && c.length > 4);
+  if (sid) cookie = sid; return r.json().catch(() => null); };
+const reg = await api('/api/register', 'POST', { email: 'uitest@example.com', agree: true, birthYear: 1990, username: 'uitest', password: 'ui-test-pass-123' });
+if (!reg || !reg.user || !cookie.startsWith('sid=')) throw new Error('UI seed register failed: ' + JSON.stringify(reg));
 await api('/api/settings', 'POST', { goals: { dailyMin: 120, weeklyMin: 900 } });
 const subjects = ['Chem/Phys', 'CARS', 'Bio/Biochem', 'Psych/Soc'], acts = ['Lecture', 'Flashcards', 'Practice questions', 'Review', 'Reading with a rather long activity name'];
 const now = new Date();
@@ -124,8 +127,10 @@ async function runWidth(browser, bname, w) {
     await page.evaluate(() => document.querySelector('#nav button[data-v="trophy"]').click()); await page.waitForTimeout(600);
     const cats = await page.evaluate(() => [...document.querySelectorAll('.ach-cats button')].map(b => b.dataset.v));
     for (const c of cats) { await page.evaluate(c => document.querySelector(`.ach-cats button[data-v="${c}"]`).click(), c); await page.waitForTimeout(350); await check('trophy-' + c, c === 'focus' || c === 'mine'); }
-    // 3D trophies: thumbnails render non-blank pixels; the viewer opens a live non-blank canvas
-    { await page.evaluate(() => { document.querySelector('.ach-cats button[data-v="all"]').click(); }); await page.waitForTimeout(400);
+    // Line-art trophies have no WebGL thumbnail. The 3D checks apply only where a spec canvas is still used.
+    { const specN = await page.locator('.trophy .t-ic[data-spec]').count();
+      if (!specN) note(tag0 + ' trophy art', await page.evaluate(() => document.querySelectorAll('.trophy .t-art svg').length ? [] : ['no trophy artwork']));
+      else { await page.evaluate(() => { document.querySelector('.ach-cats button[data-v="all"]').click(); }); await page.waitForTimeout(400);
       await page.evaluate(() => document.querySelector('.ach-filter button[data-v="all"]').click()); await page.waitForTimeout(500);
       await page.locator('.trophy .t-ic[data-spec]').first().scrollIntoViewIfNeeded(); await page.waitForFunction(() => document.querySelector('canvas.t3d') || window.__t3dFallback, null, { timeout: 15000 }).catch(() => {});
       await page.waitForTimeout(600);
@@ -195,7 +200,7 @@ async function runWidth(browser, bname, w) {
         if (await page.locator('.tour').count()) { f.push('tour still open after skipping setup'); await page.evaluate(() => tourEnd(false)); await page.waitForTimeout(800); }
         if (seen < N) f.push('saw ' + seen + ' of ' + N + ' steps');
         if (!await page.evaluate(async () => (await api('/api/achievements')).global.find(a => a.id === 'onboard')?.earned)) f.push('Ready Room not earned after the tour');
-        await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.evaluate(() => { achBusy = false; go('trophy'); }); await page.waitForTimeout(900); note(tag0 + ' welcome tour', f); } }
+        await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.evaluate(() => { achBusy = false; go('trophy'); }); await page.waitForTimeout(900); note(tag0 + ' welcome tour', f); } } }
     for (const f of ['earned', 'locked', 'all']) { await page.evaluate(f => document.querySelector(`.ach-filter button[data-v="${f}"]`).click(), f); await page.waitForTimeout(450); await check('trophy-filter-' + f, false); }
     // add-session sheet
     await page.evaluate(() => document.getElementById('addBtn').click()); await page.waitForTimeout(600);
@@ -232,14 +237,14 @@ async function runWidth(browser, bname, w) {
     if (w === 1024) note(tag0 + ' live wallpaper', await page.evaluate(async () => { const f = [], wait = ms => new Promise(r => setTimeout(r, ms)), sig = () => [...document.querySelectorAll('#wallpaper i.on')].map(i => i.style.getPropertyValue('--c') + '@' + i.style.getPropertyValue('--s')).join('|');
       await refresh(); await wait(50); const a = sig(), now = Date.now();
       const s = await api('/api/sessions', 'POST', { subject: 'Live Mix Test', start: new Date(now - 3 * 3600e3).toISOString(), end: new Date(now - 60e3).toISOString() }); await refresh(); await wait(50); const b = sig(); if (a === b) f.push('wallpaper did not update after adding a session');
-      await api('/api/subjects', 'PUT', { name: 'Live Mix Test', color: '#123456' }); await load(); await wait(50); if (!sig().includes('#123456')) f.push('wallpaper did not update after a subject color change');
+      await api('/api/subjects', 'PUT', { name: 'Live Mix Test', color: '#123456' }); await load(); await wait(50); const shown = window.SubjectColor ? SubjectColor.color('#123456') : '#123456'; if (!sig().toLowerCase().includes(shown.toLowerCase())) f.push('wallpaper did not update after a subject color change');
       const dot = document.querySelector('#wallpaper i.on'); if (dot && !(parseFloat(getComputedStyle(dot).transitionDuration) > 0)) f.push('wallpaper change is not animated');
       await api('/api/sessions/' + s.id, 'DELETE'); await refresh(); await wait(50); if (sig() !== a) f.push('wallpaper did not revert after deleting the session');
       await api('/api/subjects', 'DELETE', { name: 'Live Mix Test' }); await refresh(); return f; }));
     await ctx.close(); console.log(bname + '@' + w + ' done in ' + Math.round((Date.now() - t0) / 1000) + 's');
 }
 const T = +process.env.UI_TASK_TIMEOUT || 8 * 60e3, CONC = +process.env.UI_CONCURRENCY || 4;
-for (const bname of BROWSERS) { const browser = await pw[bname].launch(), queue = [...WIDTHS];
+for (const bname of BROWSERS) { const browser = await pw[bname].launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}), queue = [...WIDTHS];
   await Promise.all([...Array(Math.min(CONC, queue.length))].map(async () => { for (let w; (w = queue.shift()) !== undefined;) {
     let timer; try { await Promise.race([runWidth(browser, bname, w), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('timed out after ' + T / 1000 + 's')), T); })]); }
     catch (e) { failures.push(bname + '@' + w + ': run error: ' + String(e && e.message || e).split('\n')[0]); console.log('RUNERR', bname, w, String(e && e.message || e).slice(0, 1500)); } finally { clearTimeout(timer); } } }));

@@ -2,6 +2,7 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const fs = require('fs'), os = require('os'), path = require('path');
 const { createApp } = require('../server');
+const stats = require('../lib/stats');
 const { readSnapshot, dbPath } = require('../lib/store');
 const rawStore = f => [dbPath(f), dbPath(f) + '-wal'].filter(p => fs.existsSync(p)).map(p => fs.readFileSync(p, 'latin1')).join('');
 
@@ -83,7 +84,9 @@ test('timer, sessions CRUD, stats, import/export, no busy bar calls', async t =>
   const stop = await c('/api/timer/stop', 'POST', { note: 'done' });
   assert.equal(stop.body.session.subject, 'CARS'); assert.equal(stop.body.session.note, 'done');
   assert.equal((await c('/api/sessions', 'POST', { subject: 'X', start: '2026-10-20T17:00:00Z', end: '2026-10-20T16:00:00Z' })).status, 400);
-  const s = (await c('/api/sessions', 'POST', { subject: 'Bio/Biochem', start: new Date(Date.now() - 3600e3).toISOString(), end: new Date().toISOString() })).body;
+  const todayStart = stats.dayStart(stats.dayKey(new Date(), stats.ctxOf({})), stats.ctxOf({}));
+  const hourIn = new Date(+todayStart + 60e3), hourOut = new Date(+hourIn + 3600e3); // fully inside today, even just after the boundary
+  const s = (await c('/api/sessions', 'POST', { subject: 'Bio/Biochem', start: hourIn.toISOString(), end: hourOut.toISOString() })).body;
   assert.equal((await c('/api/sessions/' + s.id, 'PUT', { subject: 'Psych/Soc', note: 'edited', start: s.start, end: s.end })).status, 200);
   let st = (await c('/api/stats')).body; assert.ok(st.today >= 3599); assert.ok(st.bySubject.week['Psych/Soc'] >= 3599); assert.equal(st.streak, 1);
   assert.equal((await c('/api/sessions/' + s.id, 'DELETE')).status, 200);

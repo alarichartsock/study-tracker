@@ -18,7 +18,10 @@
   // Share of study time per subject in the window. At most MAX parts; the rest is folded into the biggest.
   function studyMix(sessions, { win = 'week', now = new Date(), h = 0, m = 0, tz = null, max = MAX } = {}) {
     const from = +windowStart(win, now, h, tz, m), to = +now, by = {};
-    for (const s of sessions || []) { const t = +new Date(s.start); if (!(t >= from && t <= to)) continue; const v = secs(s); if (v > 0) by[s.subject] = (by[s.subject] || 0) + v; }
+    for (const s of sessions || []) {
+      const v = Seg && Seg.studySecBetween ? Seg.studySecBetween(s, from, to + 1) : ((+new Date(s.start) >= from && +new Date(s.start) <= to) ? secs(s) : 0);
+      if (v > 0) by[s.subject] = (by[s.subject] || 0) + v;
+    }
     const list = Object.entries(by).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)), total = list.reduce((t, x) => t + x[1], 0);
     let others = 0; if (list.length > max) { others = list.slice(max).reduce((t, x) => t + x[1], 0); list.length = max; list[0] = [list[0][0], list[0][1] + others]; }
     return { win, total, others, parts: list.map(([subject, sec]) => ({ subject, sec, share: total ? sec / total : 0 })) };
