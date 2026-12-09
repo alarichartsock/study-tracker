@@ -8,7 +8,7 @@ const pw = await import('playwright');
 
 const OUT = process.env.UI_SHOTS || path.resolve('ui-shots'); fs.mkdirSync(OUT, { recursive: true });
 const BROWSERS = (process.env.UI_BROWSERS || 'chromium,webkit').split(',');
-const WIDTHS = (process.env.UI_WIDTHS || '320,375,390,414,768,1024,1280,1440').split(',').map(Number);
+const WIDTHS = (process.env.UI_WIDTHS || '320,375,390,414,768,960,1024,1280,1440').split(',').map(Number);
 const SHOT_W = process.env.UI_SHOT_WIDTHS ? process.env.UI_SHOT_WIDTHS.split(',').map(Number) : null, DPR = +process.env.UI_DPR || 0;
 const VIEWS = ['timer', 'dash', 'sess', 'cal', 'stats', 'mcat', 'plan', 'trophy', 'data', 'set'];
 
@@ -61,6 +61,11 @@ function pageChecks(phone) {
     const add = document.getElementById('addBtn'), theme = document.getElementById('themeBtn');
     for (const [n, el] of [['+ Session', add], ['theme', theme]]) { if (!vis(el)) fails.push(n + ' not visible'); else if (!inside(el.getBoundingClientRect())) fails.push(n + ' outside viewport'); }
     if (vis(add) && vis(theme)) { const a = add.getBoundingClientRect(), t = theme.getBoundingClientRect(); if (a.right > t.left + 1 && a.left < t.right - 1 && a.bottom > t.top + 1 && a.top < t.bottom - 1) fails.push('+ Session overlaps theme toggle'); }
+    const brand = document.querySelector('#app .brand'), h1 = document.querySelector('h1.large-title');
+    const hit = (a, b) => { const ix = Math.min(a.right, b.right) - Math.max(a.left, b.left), iy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top); return ix > 0.5 && iy > 0.5; };
+    if (brand && h1 && brand.getBoundingClientRect().width && h1.getBoundingClientRect().width && hit(brand.getBoundingClientRect(), h1.getBoundingClientRect())) fails.push('brand overlaps page title "' + h1.textContent.trim().slice(0, 40) + '"');
+    if (brand) { const a = brand.getBoundingClientRect(), head = document.querySelector('#app > .top')?.getBoundingClientRect();
+      for (const el of document.querySelectorAll('#main h2, #main h3, #main label')) { const b = el.getBoundingClientRect(); if (b.width < 1 || b.height < 1) continue; if (head && b.top < head.bottom - 1) continue; if (hit(a, b)) fails.push('brand overlaps label "' + el.textContent.trim().slice(0, 40) + '"'); } }
   }
   for (const el of document.querySelectorAll('.ach-cats button, .tabs button, .top-r button, .btn, #main .chip')) { if (!vis(el) || getComputedStyle(el).overflow === 'visible' && el.scrollWidth <= el.clientWidth) continue;
     if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'auto') fails.push('clipped text: "' + el.textContent.trim().slice(0, 40) + '" (' + el.scrollWidth + '>' + el.clientWidth + ')'); }
@@ -118,6 +123,8 @@ async function runWidth(browser, bname, w) {
     await page.goto(BASE + '/'); await page.waitForTimeout(800); await page.evaluate(() => document.querySelector('dialog[open]')?.close());
     const check = async (tag, shot = true) => { await page.waitForTimeout(250); note(tag0 + ' ' + tag, [...errs.splice(0), ...await page.evaluate(pageChecks, phone)]);
       if (shot) { await shotFn(page)({ path: path.join(OUT, `${tag0}-${tag}.png`) }); }
+      await page.evaluate(() => { const h1 = document.querySelector('h1.large-title'), brand = document.querySelector('#app .brand'); if (!h1 || !brand) return; const delta = h1.getBoundingClientRect().top - brand.getBoundingClientRect().top; if (delta > 1) window.scrollBy(0, delta); });
+      await page.waitForTimeout(150); note(tag0 + ' ' + tag + ' (title scrolled toward brand)', await page.evaluate(pageChecks, phone));
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await page.waitForTimeout(200);
       note(tag0 + ' ' + tag + ' (scrolled to bottom)', await page.evaluate(pageChecks, phone));
       if (shot) { await shotFn(page)({ path: path.join(OUT, `${tag0}-${tag}-bottom.png`) }); }

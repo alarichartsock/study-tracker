@@ -545,7 +545,9 @@ const FLAG_VIEWS = ['timer', 'dash', 'sess', 'cal', 'stats', 'plan', 'trophy', '
 async function render() { if (!S) return; const enter = (!render.painted || render.view !== view) && !render.suppressEnter; render.suppressEnter = false; render.painted = true; render.view = view; render.enter = enter; if (FLAG_VIEWS.includes(view)) markFlag('view:' + view); const html = await VIEWS[view](); const m = $('main'), sig = view + '\n' + html;
   if (!enter && render.sig === sig) { AFTER[view]?.(); NOW.draw(); cometSync(); syncTabTitle(Date.now(), true); syncTabWorker(); return; } // same markup: the 30s stats poll must not rebuild the chart
   render.sig = sig; const top = m.scrollTop, win = scrollY;
-  m.innerHTML = (TITLES[view] ? `<h1 class="large-title">${esc(TITLES[view])}</h1>` : '') + html; Dur.bind(m);
+  const titleHost = document.getElementById('pageTitle');
+  if (titleHost) titleHost.innerHTML = TITLES[view] ? `<h1 class="large-title">${esc(TITLES[view])}</h1>` : '';
+  m.innerHTML = html; Dur.bind(m);
   if (enter) { m.classList.remove('enter'); void m.offsetWidth; m.classList.add('enter'); } else { m.scrollTop = top; scrollTo(0, win); settleLogo(); }
   AFTER[view]?.(); NOW.draw(); cometSync(); syncTabTitle(Date.now(), true); syncTabWorker(); }
 $('main').addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && ACT[b.dataset.act]) { if (b.type !== 'checkbox') e.preventDefault(); Promise.resolve(ACT[b.dataset.act](b, e)).catch(err => toast(err.message)); } });
