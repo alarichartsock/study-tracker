@@ -216,7 +216,7 @@ border:1px solid var(--glass-edge);box-shadow:inset 0 1px 0 var(--glass-hi),inse
 .item{border-radius:var(--r-md)}.card{padding:20px}
 .cday,.trophy,.report{border-radius:12px}.trophy{background:var(--card);border:1px solid var(--line)}.trophy.on{border-color:color-mix(in srgb,var(--acc) 60%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--acc) 25%,transparent),var(--shadow)}
 h3{text-transform:none;letter-spacing:-.01em;font-size:17px;color:var(--text);font-weight:600}
-.large-title{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:-.025em;margin:6px 4px 18px}
+.large-title{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:-.025em;margin:6px 4px 18px;width:fit-content;max-width:100%}
 /* pill controls */
 .btn{border-radius:999px;padding:0 18px;min-height:var(--control-h);background:var(--glass);-webkit-backdrop-filter:blur(16px) saturate(170%);backdrop-filter:blur(16px) saturate(170%);border:1px solid var(--glass-edge);box-shadow:inset 0 1px 0 var(--glass-hi);font-weight:500;transition:transform .35s var(--spring),background .2s,box-shadow .2s}
 .btn:hover{border-color:var(--glass-edge);background:var(--glass-strong)}.btn:active{transform:scale(.96)}
@@ -234,16 +234,10 @@ input:focus,select:focus,textarea:focus{border-color:var(--acc);box-shadow:0 0 0
 dialog{border-radius:var(--r-xl);background:var(--glass-strong)}dialog[open]{animation:pop .45s var(--spring)}dialog::backdrop{background:rgba(5,8,20,.35);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 #toast{border-radius:999px;color:var(--text);background:var(--glass-strong);bottom:calc(24px + env(safe-area-inset-bottom));transition:opacity .3s,transform .45s var(--spring);transform:translate(-50%,12px)}#toast.show{transform:translate(-50%,0)}#toast .link{color:var(--acc)}
 .bulkbar{border-radius:999px;border-color:var(--glass-edge)}
-/* header + floating capsule tab bar.
-   Brand and the page title share this sticky bar: brand on the first row, title on the second.
-   They move together, so a scroll cannot slide the title through the wordmark. The bar's ::before
-   (not .top itself) carries the frost — a filter on .top would trap the fixed nav. */
-.top{position:sticky;top:0;z-index:10;display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"brand . tools" "title title title";align-items:center;column-gap:14px;row-gap:8px;background:none;border:0;-webkit-backdrop-filter:none;backdrop-filter:none;padding:calc(12px + env(safe-area-inset-top)) 0 10px;max-width:1240px;margin:0 auto}
-.top>.brand{grid-area:brand;margin-left:20px}
-.top>.top-r{grid-area:tools;margin-right:20px}
-.page-title{grid-area:title;min-width:0;width:min(1040px,100%);margin-inline:auto;padding-inline:20px;box-sizing:border-box}
-.page-title .large-title{margin:0;max-width:100%}
-.top::before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;background:color-mix(in srgb,var(--bg) 72%,transparent);-webkit-backdrop-filter:blur(20px) saturate(170%);backdrop-filter:blur(20px) saturate(170%);border-bottom:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
+/* header: no bar and no border. The page title is a normal heading in main.
+   Where the side rail shows, the brand is fixed at the top of that rail (below).
+   The session controls stay in the corner on their own pills, not on a slab. */
+.top{position:relative;z-index:10;display:flex;align-items:center;gap:14px;background:none;border:0;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;padding:calc(12px + env(safe-area-inset-top)) 20px 4px;max-width:1240px;margin:0 auto;min-height:calc(56px + env(safe-area-inset-top))}
 .brand{font-weight:700;letter-spacing:-.01em}
 .tabbar{flex:0 1 auto;margin:0 auto;border-radius:999px;padding:5px;gap:2px;display:flex;overflow-x:auto}
 .tabbar button{display:flex;align-items:center;gap:6px;border-radius:999px;padding:8px 14px;color:var(--muted);transition:background .3s var(--ease),color .2s,transform .35s var(--spring)}
@@ -300,8 +294,9 @@ main.enter{animation:enter .5s var(--ease)}
 @media(max-width:520px){.fgrid{grid-template-columns:1fr}.l-top .btn.ghost{display:none}.l-top .brand span{display:inline}.hero-cta .btn{flex:1}.mock-sub{grid-template-columns:80px 1fr}}
 /* phones: bottom floating capsule tab bar */
 @media(max-width:760px){
- .top{padding:calc(8px + env(safe-area-inset-top)) 0 8px}.top>.brand{margin-left:14px}.top>.top-r{margin-right:14px}.brand span{display:inline}
- .page-title{padding-inline:14px}
+ .top{padding:calc(8px + env(safe-area-inset-top)) 14px 4px;flex-wrap:nowrap;min-height:calc(52px + env(safe-area-inset-top))}.brand span{display:inline}
+ .top>.top-r{position:fixed;z-index:40;top:calc(8px + env(safe-area-inset-top));right:14px;margin:0}
+ .large-title{max-width:calc(100% - 152px)}
  .tabbar{position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:15;order:0;width:auto;padding:5px;justify-content:flex-start}
  .tabbar button{flex-direction:column;gap:2px;padding:7px 10px;font-size:10.5px;min-width:64px}.tabbar button svg{width:22px;height:22px}
  main{padding:4px 14px calc(100px + env(safe-area-inset-bottom))}
@@ -330,7 +325,6 @@ body{background:transparent}
   flex-direction:column;align-items:stretch;justify-content:flex-start;gap:2px;padding:6px;border-radius:30px;overflow-x:hidden;overflow-y:auto;max-height:calc(100vh - 24px)}
  .tabbar button{flex:none;flex-direction:row;justify-content:center;min-width:0;padding:11px;font-size:14px}
  .tabbar button span,.tabbar button.on span{display:none!important}
- .top>.brand{margin-left:8px}
  main{padding-bottom:40px}
  #toast{bottom:calc(24px + env(safe-area-inset-bottom))}.bulkbar{bottom:12px}
 }
@@ -339,7 +333,17 @@ body{background:transparent}
  .tabbar{top:76px;transform:none;width:212px;border-radius:26px}
  .tabbar button{justify-content:flex-start;padding:10px 14px;gap:10px}
  .tabbar button span,.tabbar button.on span{display:inline!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
- .top>.brand{position:fixed;left:30px;top:calc(26px + env(safe-area-inset-top));margin-left:0}
+}
+/* Side rail (761px and up; below that the nav is the bottom bar). Brand sits at the top of the rail.
+   The icon rail is too narrow for the wordmark, so only the mark shows until the wide rail. */
+@media(min-width:761px){
+ .top>.brand{position:fixed;z-index:40;margin:0;left:calc(26px + env(safe-area-inset-left));top:calc(16px + env(safe-area-inset-top))}
+ .top>.brand span{display:none}
+ .top>.top-r{position:fixed;z-index:40;top:calc(12px + env(safe-area-inset-top));right:20px;margin:0}
+}
+@media(min-width:1280px){
+ .top>.brand{left:calc(30px + env(safe-area-inset-left));top:calc(26px + env(safe-area-inset-top))}
+ .top>.brand span{display:inline}
 }
 /* v6: toolbar with + Session pill */
 .top-r{background:none!important;border:0!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;padding:0;gap:8px;align-items:center;flex:none;margin-left:auto}
@@ -348,7 +352,7 @@ body{background:transparent}
 .add-pill svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}
 @media(max-width:1023px){.add-pill span{display:none}.add-pill{width:40px;padding:0}}
 dialog .link{font-size:14px}
-@media(min-width:1280px){.top{max-width:none}.top>.top-r{margin-right:24px}}
+@media(min-width:1280px){.top{max-width:none}.top>.top-r{right:24px}}
 .dlg .row:has(.stars){flex-wrap:wrap}.dlg .stars button{padding:2px}
 @media(max-width:520px){.dlg{padding:18px}.dlg label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 /* v7: add-session sheet rows wrap on narrow phones */
@@ -416,8 +420,6 @@ rect.tip-hot{stroke:var(--acc);stroke-width:1.5}path.tip-hot{filter:brightness(1
 @media (max-width:520px){.ach-cats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.ach-cats button{min-width:0;font-size:12px;padding:7px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}.ach-cats button span{font-size:11px}}
 @media (max-width:380px){.ach-cats button{font-size:11.5px;padding:6px 5px;letter-spacing:-.01em}.ach-cats button span{font-size:10.5px}}
 @media (max-width:380px){.ach-cats button{white-space:normal;line-height:1.2;text-overflow:clip}}
-/* 320px: logo mark only, so the wordmark cannot crowd the session button */
-@media(max-width:360px){.top>.brand span{display:none}}
 
 /* nav/header robustness on long pages. The bottom/side nav lives inside .top, so .top must never get
    transform/filter/backdrop-filter/will-change (they would become the containing block of the fixed nav). */
@@ -428,7 +430,6 @@ rect.tip-hot{stroke:var(--acc);stroke-width:1.5}path.tip-hot{filter:brightness(1
 @media(max-width:760px){
  .card,.stat,.item,.trophy,.ach-cats button,.ach-filter{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 }
-@media (prefers-reduced-transparency:reduce){.top::before{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--bg)}}
 
 /* data room table */
 .tbl-wrap{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}.tbl.dr{table-layout:fixed;width:100%}.tbl.dr col.dr-first{width:30%}.tbl.dr th,.tbl.dr td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tbl.dr thead th.num{text-align:right}.tbl.dr th.dr-h,.tbl.dr tbody th,.tbl.dr tfoot th{text-align:left}.tbl.dr tfoot td,.tbl.dr tfoot th{border-top:1px solid var(--line);border-bottom:0}
