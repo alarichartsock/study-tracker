@@ -164,6 +164,25 @@ test('achievements: personal badges per activity and subject', () => {
   assert.equal(P.filter(x => x.key === 'Anki').length, 8, '5 hour tiers + 3 session tiers');
   assert.equal(new Set(P.map(x => x.id)).size, P.length);
 });
+test('achievements: names that slug the same share one personal ladder', () => {
+  const ud = blankUserData();
+  ud.subjects = ['Bio/Biochem', 'Bio Biochem'];
+  ud.sessions = [S(10, 12, 9, 90, 'Bio/Biochem', { activity: 'Anki' }), S(10, 13, 9, 90, 'Bio Biochem', { activity: 'Anki!' })];
+  const P = a.achievements(ud).personal;
+  assert.equal(new Set(P.map(x => x.id)).size, P.length, 'personal ids stay unique');
+  assert.equal(P.filter(x => x.kind === 'subject').length, 8, 'one subject ladder for the shared slug');
+  assert.equal(P.filter(x => x.kind === 'activity').length, 8, 'one activity ladder for the shared slug');
+  const sub = P.find(x => x.id === 'subject:bio-biochem:h1');
+  assert.equal(sub.earned, true); assert.equal(sub.value, 3600, 'hours from both names count toward the shared ladder');
+  assert.equal(P.find(x => x.id === 'activity:anki:h1').earned, true);
+});
+test('pruneOrphanTrophies also drops duplicate stored notification ids', () => {
+  const ud = blankUserData();
+  ud.achNotified = ['first', 'h1', 'first', 'subject:cars:h1', 'h1'];
+  assert.equal(a.pruneOrphanTrophies(ud), true);
+  assert.deepEqual(ud.achNotified, ['first', 'h1', 'subject:cars:h1']);
+  assert.equal(a.dedupeAchNotified(ud), false);
+});
 test('achievements: tiers, progress and goal badges', () => {
   const ud = blankUserData(); ud.settings.goals.dailyMin = 60;
   ud.sessions = [S(10, 12, 9, 70, 'CARS', { activity: 'Flashcards' }), S(10, 13, 9, 70), S(10, 14, 9, 130), S(10, 15, 9, 70), S(10, 16, 5, 30), S(10, 17, 9, 70), S(10, 18, 9, 70)];
