@@ -615,10 +615,12 @@ function createApp(opts = {}) {
         for (const x of A.global) { const n = E.counts[x.id] || 0; x.earnedBy = { count: n, users: E.users, pct: E.users ? Math.round(n / E.users * 100) : 0 }; }
         return A; };
       if (p === '/api/achievements') return send(res, 200, achFull());
-      // newly earned since last notification (first call silently records what's already earned)
-      if (p === '/api/achievements/new' && M === 'GET') { const A = achFull(), r = achN.pending(ud, A); if (r.init) save();
-        const all = [...A.global, ...A.personal], tiers = TSpec.tiers(all), want = new Set(r.ids);
-        return send(res, 200, { new: all.filter(a => want.has(a.id)).map(a => ({ ...a, spec: TSpec.spec(a, tiers[a.id], a.kind === 'subject' ? ud.subjectMeta[a.key]?.color : null) })) }); }
+      // newly earned since last notification (first call silently records what's already earned).
+      // Later calls claim the pending ids in the same request so overlapping polls cannot announce twice.
+      if (p === '/api/achievements/new' && M === 'GET') { const A = achFull(), r = achN.claim(ud, A); if (r.init || r.ids.length) save();
+        const all = [...A.global, ...A.personal], tiers = TSpec.tiers(all), want = new Set(r.ids), seen = new Set(), neu = [];
+        for (const a of all) if (want.has(a.id) && !seen.has(a.id)) { seen.add(a.id); neu.push({ ...a, spec: TSpec.spec(a, tiers[a.id], a.kind === 'subject' ? ud.subjectMeta[a.key]?.color : null) }); }
+        return send(res, 200, { new: neu }); }
       if (p === '/api/achievements/seen' && M === 'POST') { const A = analytics.achievements(ud, h), n = achN.markSeen(ud, A, Array.isArray(j.ids) ? j.ids.slice(0, 500) : []); if (n) save(); return send(res, 200, { ok: true, marked: n }); }
       if (p === '/api/flags' && M === 'POST') { const fl = ud.flags ||= {}, k = String(j.key || '');
         if (k === 'onboarded') fl.onboarded = 1; else if (k.startsWith('view:') && analytics.VIEW_KEYS.includes(k.slice(5))) { fl.views ||= []; if (!fl.views.includes(k.slice(5))) fl.views.push(k.slice(5)); }
