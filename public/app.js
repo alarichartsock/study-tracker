@@ -1267,7 +1267,7 @@ ACT.selAll = () => { filtered().forEach(s => UI.selected.add(s.id)); renderList(
 ACT.selNone = () => { UI.selected.clear(); renderList(); };
 ACT.bulkUpd = async () => { const set = {}; if ($('bSubj').value) set.subject = $('bSubj').value; if ($('bAct').value) set.activity = $('bAct').value; if (!Object.keys(set).length) return toast('Pick a subject or activity');
   const r = await api('/api/sessions/bulk', 'POST', { ids: [...UI.selected], action: 'update', set }); toast(`Updated ${r.updated}`); UI.selected.clear(); refresh(); };
-ACT.bulkDel = async () => { if (!confirm(`Delete ${UI.selected.size} sessions?`)) return; const r = await api('/api/sessions/bulk', 'POST', { ids: [...UI.selected], action: 'delete' }); UI.selected.clear(); await refresh(); undoToast(`Deleted ${r.deleted} sessions`, r.removed); };
+ACT.bulkDel = async () => { if (!confirm(`Delete ${UI.selected.size} sessions?`)) return; const r = await api('/api/sessions/bulk', 'POST', { ids: [...UI.selected], action: 'delete' }); UI.selected.clear(); await refresh(); checkAchievements(); undoToast(`Deleted ${r.deleted} sessions`, r.removed); };
 function undoToast(msg, removed) { toast(msg, 'Undo', async () => { await api('/api/sessions/bulk', 'POST', { action: 'restore', sessions: removed }); toast('Restored'); refresh(); }); }
 function openAdd() { if (!S) return; editSession(null); }
 function spanOfForm(f) { return TZ.resolveSpan(f.date.value, f.start.value, f.end.value, utz()); }
@@ -1431,7 +1431,7 @@ function editSession(s, preset = {}) {
     <div class="row"><div><label>Focus</label>${stars('focus', s?.focus)}</div><div><label>Progress</label>${stars('progress', s?.progress)}</div></div>
     <div class="row">${s ? '<button class="btn danger" value="del" formnovalidate>Delete</button>' : ''}${!s ? '<button type="button" class="link" data-dact="toTimer">Start timer instead</button>' : ''}<span class="sp"></span><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" id="sessSave" value="save">Save</button></div>`,
   async (v, f) => {
-    if (v === 'del') { const r = await api('/api/sessions/' + s.id, 'DELETE'); await refresh(); return undoToast('Session deleted', [r.removed]); }
+    if (v === 'del') { const r = await api('/api/sessions/' + s.id, 'DELETE'); await refresh(); checkAchievements(); return undoToast('Session deleted', [r.removed]); }
     const tz = utz(), draft = segDraft(f._segs), check = Segments.validateSegments(draft, tz);
     if (!check.ok) return toast(check.error);
     const norm = Segments.normalizeSegments(draft, tz);
@@ -1640,7 +1640,8 @@ function achBody(cat, filt) { const { A, seen } = ACH, keep = x => filt === 'all
     : cat === 'mine' ? personal() : section(cats.find(c => c.id === cat).name, inCat(cat));
   return { cats, inCat, body: body || '<p class="muted small">Nothing here for this filter.</p>' }; }
 VIEWS.trophy = async () => {
-  const [A, R] = await Promise.all([api('/api/achievements'), api('/api/report')]), seen = new Set(JSON.parse(localStorage.seenAch || '[]')), md = R.current.medals;
+  const [A, R] = await Promise.all([api('/api/achievements'), api('/api/report')]); pruneSeenAch(A);
+  const seen = new Set(JSON.parse(localStorage.seenAch || '[]')), md = R.current.medals;
   ACH = { A, seen }; const ids = ['all', ...A.categories.map(c => c.id), 'mine'];
   let cat = localStorage.achCat || 'all'; if (!ids.includes(cat)) cat = 'all';
   const filt = localStorage.achFilter || 'all', { cats, inCat, body } = achBody(cat, filt), all = inCat('all');
@@ -1757,6 +1758,18 @@ function achSwap() { const g = $('achGrid'); if (!g || !ACH) return render(); co
 ACT.achCat = b => { localStorage.achCat = b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b); }); achIndicator(); achSwap(); };
 ACT.achFilter = b => { localStorage.achFilter = b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); achSwap(); };
 const achAll = A => [...A.global, ...A.personal];
+function pruneSeenAch(A) { // drop this device's seen marks for trophies that remaining sessions no longer earn
+  const earned = new Set(achAll(A).filter(a => a.earned).map(a => a.id));
+  try { const seen = JSON.parse(localStorage.seenAch || '[]'); if (Array.isArray(seen)) { const next = seen.filter(id => earned.has(id)); if (next.length !== seen.length) localStorage.seenAch = JSON.stringify(next); } } catch { /* ignore */ }
+  if (ACH && ACH.seen) for (const id of [...ACH.seen]) if (!earned.has(id)) ACH.seen.delete(id);
+}
+function dropUnearnedTrophyClient(A) { // queued or showing unlock cards for trophies that remaining sessions no longer earn
+  pruneSeenAch(A);
+  const earned = new Set(achAll(A).filter(a => a.earned).map(a => a.id));
+  for (let i = achQ.length - 1; i >= 0; i--) if (achQ[i] && !earned.has(String(achQ[i].id))) achQ.splice(i, 1);
+  document.querySelectorAll('.ach-cele').forEach(el => { if (el.dataset.id && !earned.has(el.dataset.id)) el.querySelector('.ach-x')?.click(); });
+  try { navigator.serviceWorker?.getRegistration?.().then(reg => reg?.getNotifications?.().then(ns => { for (const n of ns) { const tag = String(n.tag || ''); if (tag.startsWith('ach-') && !earned.has(tag.slice(4))) n.close(); } })).catch(() => {}); } catch { /* ignore */ }
+}
 // 3D trophies (lazy-loaded module; one shared WebGL renderer; emoji stays as fallback)
 // Auto quality: hardware/browser hints only (TrophyTier.pick on a throwaway WebGL probe), cached per device; the drawings are SVG so no 3D benchmark is needed
 function tierAuto() { if (!window.TrophyTier) return null; let gl = null; try { const c = document.createElement('canvas'); gl = c.getContext('webgl2') || c.getContext('webgl'); } catch { /* ignore */ }
@@ -1785,7 +1798,8 @@ AFTER.trophy = async () => { const A = await api('/api/achievements'); localStor
 const achQ = []; let achBusy = false, achT = 0;
 function achSoon() { clearTimeout(achT); achT = setTimeout(checkAchievements, 500); }
 let IMPORTING = 0; // while an import runs, per-trophy cards, system notifications and GA events are held back
-async function checkAchievements() { if (!ME || IMPORTING) return; try { const r = await api('/api/achievements/new'); if (!r.new || !r.new.length) return;
+async function checkAchievements() { if (!ME || IMPORTING) return; try { const A = await api('/api/achievements'); dropUnearnedTrophyClient(A);
+  const r = await api('/api/achievements/new'); if (!r.new || !r.new.length) return;
   api('/api/achievements/seen', 'POST', { ids: r.new.map(a => a.id) }).catch(() => {});
   for (const a of r.new) { achQ.push(a); achSystem(a); track('trophy_earned', { achievement_id: String(a.id) }); } achNext(); } catch { /* ignore */ } }
 const achNotifOn = () => localStorage.achNotif !== 'off';
