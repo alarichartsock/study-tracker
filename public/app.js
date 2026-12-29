@@ -1620,9 +1620,11 @@ ACT.examEdit = b => { const e = b.dataset.id ? S.exams.find(x => x.id === +b.dat
 
 // ================= TROPHIES =================
 let ACH = null;
+function achUniq(list) { const seen = new Set(), out = []; for (const x of list || []) { if (!x || seen.has(x.id)) continue; seen.add(x.id); out.push(x); } return out; }
 function achBody(cat, filt) { const { A, seen } = ACH, keep = x => filt === 'all' || (filt === 'earned' ? x.earned : !x.earned);
   const cats = [{ id: 'all', name: 'All' }, ...A.categories, { id: 'mine', name: 'Your activities' }];
-  const inCat = id => id === 'all' ? [...A.global, ...A.personal] : id === 'mine' ? A.personal : A.global.filter(x => x.cat === id);
+  const global = achUniq(A.global), personal = achUniq(A.personal);
+  const inCat = id => id === 'all' ? [...global, ...personal] : id === 'mine' ? personal : global.filter(x => x.cat === id);
   const prog = x => x.unit === 'h' ? fmtH(x.value) + ' / ' + fmtH(x.target) : x.value + ' / ' + x.target + (x.unit === 'd' ? ' days' : '');
   const TT = ACH.tiers ||= window.TrophySpec ? TrophySpec.tiers(achAll(A)) : {}, spec = x => window.TrophySpec ? ' data-spec="' + esc(JSON.stringify(TrophySpec.spec(x, TT[x.id], x.kind === 'subject' ? color(x.key) : null))) + '"' : '';
   const lp = x => window.TrophyArt && TrophyArt.has(x) ? ' t-lp' + (x.earned && !seen.has(x.id) ? ' t-new' : '') : '';
@@ -1633,11 +1635,11 @@ function achBody(cat, filt) { const { A, seen } = ACH, keep = x => filt === 'all
   // moves out from under the cursor (no enter/leave flicker at the edges)
   const face = (x, h) => { if (!(window.TrophyArt && TrophyArt.has(x))) return h; /* every line-art (.t-lp) card needs its .t-face: the outer box is invisible */ const i = h.indexOf('>') + 1; return h.slice(0, i) + '<div class="t-face">' + h.slice(i, -6) + '</div></div>'; };
   const section = (title, list) => { list = list.filter(keep); return list.length ? '<h4 class="t-head">' + esc(title) + ' <span class="muted small">' + list.filter(x => x.earned).length + '/' + list.length + '</span></h4><div class="trophies">' + list.map(x => face(x, card(x))).join('') + '</div>' : ''; };
-  const personal = () => { const groups = {}; for (const x of A.personal) (groups[x.kind + '|' + x.key] ||= []).push(x);
+  const personalSecs = () => { const groups = {}; for (const x of personal) (groups[x.kind + '|' + x.key] ||= []).push(x);
     const out = ['activity', 'subject'].map(k => Object.entries(groups).filter(([g]) => g.startsWith(k + '|')).map(([g, l]) => section((k === 'activity' ? 'Activity: ' : 'Subject: ') + g.slice(k.length + 1), l)).join('')).join('');
     return out || '<p class="muted small">Log sessions with an activity to unlock badges for each of your own tasks and subjects.</p>'; };
-  const body = cat === 'all' ? A.categories.map(c => section(c.name, inCat(c.id))).join('') + '<h3 class="t-head">Your activities</h3>' + personal()
-    : cat === 'mine' ? personal() : section(cats.find(c => c.id === cat).name, inCat(cat));
+  const body = cat === 'all' ? A.categories.map(c => section(c.name, inCat(c.id))).join('') + '<h3 class="t-head">Your activities</h3>' + personalSecs()
+    : cat === 'mine' ? personalSecs() : section(cats.find(c => c.id === cat).name, inCat(cat));
   return { cats, inCat, body: body || '<p class="muted small">Nothing here for this filter.</p>' }; }
 VIEWS.trophy = async () => {
   const [A, R] = await Promise.all([api('/api/achievements'), api('/api/report')]), seen = new Set(JSON.parse(localStorage.seenAch || '[]')), md = R.current.medals;
@@ -1756,7 +1758,7 @@ function achSwap() { const g = $('achGrid'); if (!g || !ACH) return render(); co
   g.classList.add('out'); setTimeout(() => { g.innerHTML = body; g.classList.remove('out'); stagger(); unlock(); TLP.scan(g); }, 120); }
 ACT.achCat = b => { localStorage.achCat = b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b); }); achIndicator(); achSwap(); };
 ACT.achFilter = b => { localStorage.achFilter = b.dataset.v; b.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); achSwap(); };
-const achAll = A => [...A.global, ...A.personal];
+const achAll = A => achUniq([...(A.global || []), ...(A.personal || [])]);
 // 3D trophies (lazy-loaded module; one shared WebGL renderer; emoji stays as fallback)
 // Auto quality: hardware/browser hints only (TrophyTier.pick on a throwaway WebGL probe), cached per device; the drawings are SVG so no 3D benchmark is needed
 function tierAuto() { if (!window.TrophyTier) return null; let gl = null; try { const c = document.createElement('canvas'); gl = c.getContext('webgl2') || c.getContext('webgl'); } catch { /* ignore */ }
@@ -1782,12 +1784,19 @@ ACT.trophyView = b => { const x = ACH && achAll(ACH.A).find(a => a.id === b.data
 $('main').addEventListener('keydown', e => { const t = e.target.closest && e.target.closest('.trophy[data-act]'); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); ACT.trophyView(t); } });
 AFTER.trophy = async () => { const A = await api('/api/achievements'); localStorage.seenAch = JSON.stringify(achAll(A).filter(a => a.earned).map(a => a.id)); requestAnimationFrame(() => achIndicator(true)); TLP.scan($('achGrid')); };
 // ---- achievement notifications: the server diffs earned vs. already-notified (per user, so each unlock is announced once) ----
-const achQ = []; let achBusy = false, achT = 0;
+const achQ = []; let achBusy = false, achT = 0, achChecking = false, achAgain = false;
+const achQueued = new Set();
 function achSoon() { clearTimeout(achT); achT = setTimeout(checkAchievements, 500); }
 let IMPORTING = 0; // while an import runs, per-trophy cards, system notifications and GA events are held back
-async function checkAchievements() { if (!ME || IMPORTING) return; try { const r = await api('/api/achievements/new'); if (!r.new || !r.new.length) return;
-  api('/api/achievements/seen', 'POST', { ids: r.new.map(a => a.id) }).catch(() => {});
-  for (const a of r.new) { achQ.push(a); achSystem(a); track('trophy_earned', { achievement_id: String(a.id) }); } achNext(); } catch { /* ignore */ } }
+async function checkAchievements() { if (!ME || IMPORTING) return;
+  if (achChecking) { achAgain = true; return; }
+  achChecking = true;
+  try { const r = await api('/api/achievements/new'); if (!r.new || !r.new.length) return;
+    const ids = [];
+    for (const a of r.new) { if (!a || achQueued.has(a.id)) continue; achQueued.add(a.id); ids.push(a.id); achQ.push(a); achSystem(a); track('trophy_earned', { achievement_id: String(a.id) }); }
+    if (ids.length) api('/api/achievements/seen', 'POST', { ids }).catch(() => {});
+    achNext(); } catch { /* ignore */ }
+  finally { achChecking = false; if (achAgain) { achAgain = false; checkAchievements(); } } }
 const achNotifOn = () => localStorage.achNotif !== 'off';
 async function achSystem(a) { // system notification only when the tab is in the background (the in-app card covers the foreground)
   if (!achNotifOn() || !document.hidden || !window.isSecureContext || !('Notification' in window) || Notification.permission !== 'granted') return;
@@ -1803,6 +1812,7 @@ function achNext() { if (achBusy || !achQ.length) return; achBusy = true; const 
   requestAnimationFrame(() => el.classList.add('show')); if (typeof beep === 'function') try { beep(); } catch { /* ignore */ }
   if (window.TrophyArt && TrophyArt.has(a)) { const ic = el.querySelector('.ach-ic'); ic.className = 'ach-ic t-art on'; if (a.kind === 'subject') { ic.style.setProperty('--acc', color(a.key)); ic.style.setProperty('--tro', color(a.key)); } ic.innerHTML = TrophyArt.svg(TrophyArt.key(a)); }
   let done = false; const close = () => { if (done) return; done = true; clearTimeout(tm); el.classList.remove('show'); setTimeout(() => { el.remove(); achBusy = false; achNext(); }, reduceMotion() ? 0 : 300); };
+  achQueued.add(a.id);
   const tm = setTimeout(close, 7000);
   el.addEventListener('click', e => { if (e.target.closest('.ach-x')) return close(); close(); openTrophy(a.id); });
   el.addEventListener('keydown', e => { if (e.key === 'Enter') { close(); openTrophy(a.id); } else if (e.key === 'Escape') close(); }); }
@@ -2182,6 +2192,7 @@ function dropSubjectTrophyClient(name) {
   if (ACH && ACH.A && Array.isArray(ACH.A.personal)) ACH.A.personal = ACH.A.personal.filter(a => !(a.kind === 'subject' && a.key === name));
   if (ACH && ACH.seen) for (const id of [...ACH.seen]) if (String(id).startsWith(prefix)) ACH.seen.delete(id);
   for (let i = achQ.length - 1; i >= 0; i--) if (achQ[i] && ((achQ[i].kind === 'subject' && achQ[i].key === name) || String(achQ[i].id || '').startsWith(prefix))) achQ.splice(i, 1);
+  for (const id of [...achQueued]) if (String(id).startsWith(prefix)) achQueued.delete(id);
   document.querySelectorAll('.ach-cele').forEach(el => { if (el.dataset.kind === 'subject' && el.dataset.key === name) el.querySelector('.ach-x')?.click(); });
   document.querySelectorAll('.trophy[data-id]').forEach(el => { if (String(el.dataset.id).startsWith(prefix)) el.remove(); });
   try { navigator.serviceWorker?.getRegistration?.().then(reg => reg?.getNotifications?.().then(ns => { for (const n of ns) if (String(n.tag || '').startsWith('ach-' + prefix)) n.close(); })).catch(() => {}); } catch { /* ignore */ }
