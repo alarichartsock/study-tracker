@@ -237,5 +237,5 @@ test('client drops seen marks and unlock cards for trophies that are no longer e
   assert.match(app, /function dropUnearnedTrophyClient/);
   assert.match(app, /dropUnearnedTrophyClient\(A\)/);
   assert.match(app, /await refresh\(\); checkAchievements\(\); return undoToast\('Session deleted'/);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v186/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v187/);
 });

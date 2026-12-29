@@ -95,7 +95,7 @@ const COMET_S = 9;
 function cometSync(force) { const a = S && S.active; if (!a || a.paused || animLevel() < 2) return; const ph = ((Date.now() - new Date(a.start)) / 1000) % COMET_S, stay = cometSync.k === a.start;
   document.querySelectorAll('.g-comet').forEach(el => { const k = String(a.start), re = force || (el.dataset.sync && el.dataset.sync !== k); if (stay) el.classList.add('g-stay'); if (el.dataset.sync === k && !force) return; el.dataset.sync = k; if (re) { el.style.animation = 'none'; void el.getBoundingClientRect(); el.style.animation = ''; } el.style.animationDelay = -ph.toFixed(3) + 's'; }); cometSync.k = a.start; }
 const ring = (r, pct, cls = '') => { const c = 2 * Math.PI * r; return `<circle cx="100" cy="100" r="${r}" class="ring-bg"/><circle cx="100" cy="100" r="${r}" class="ring-fg ${cls}" style="stroke-dasharray:${c};stroke-dashoffset:${c * (1 - Math.min(1, Math.max(0, pct)))}${pct > 0.001 ? '' : ';opacity:0'}"/>`; };
-const statCards = items => `<div class="grid4">${items.map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join('')}</div>`;
+const statCards = items => `<div class="grid4">${items.map(([v, l, id]) => `<div class="stat"><b${id ? ` id="${id}"` : ''}>${v}</b><span>${l}</span></div>`).join('')}</div>`;
 
 // ---------- notifications, sound, wake lock ----------
 function beep(times = 2) { try { const ctx = new (window.AudioContext || window.webkitAudioContext)(); for (let i = 0; i < times; i++) { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = 880; o.connect(g); g.connect(ctx.destination); const t = ctx.currentTime + i * 0.35; g.gain.setValueAtTime(0.2, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.3); o.start(t); o.stop(t + 0.3); } } catch { /* no audio */ } }
@@ -541,13 +541,74 @@ document.addEventListener('click', e => { const a = e.target.closest && e.target
   if (a.dataset.oauth) sessionStorage.shOauth = String(a.dataset.oauth).toLowerCase().replace(/[^a-z]/g, ''); else track('data_export', { format: /\.csv/.test(a.getAttribute('href')) ? 'csv' : /\.json/.test(a.getAttribute('href')) ? 'json' : 'other' }); }, true);
 // views that count toward the Grand Tour trophy; must match lib/analytics.js VIEW_KEYS (the server rejects anything else)
 const FLAG_VIEWS = ['timer', 'dash', 'sess', 'cal', 'stats', 'plan', 'trophy', 'data', 'set'];
+// Structural identity for the timer/dashboard poll. Live elapsed totals change every minute while a
+// session runs; those belong in paintLive()/tick(), not in a full main.innerHTML rebuild.
+function liveStructKey() {
+  if (!S || !ST) return '';
+  const a = S.active;
+  const active = a ? [a.start, a.paused ? 1 : 0, a.subject || '', a.activity || '', a.note || '', a.mode || '', a.targetSec || 0, a.accum || 0, a.pausedAt || ''].join('|') : '';
+  const sess = (S.sessions || []).map(s => [s.id, s.start, s.end, s.subject, s.activity || '', s.note || '', s.breakSec || 0].join(':')).join(',');
+  const base = [view, sel || '', active, sess, ST.todayKey || '', (S.subjects || []).join('\t'), (S.activities || []).join('\t')].join('~');
+  if (view === 'timer') return [base, UI.mode, UI.target, JSON.stringify(UI.pomo || null), ST.suggestion || 0, goalSecNow(), JSON.stringify(S.settings && S.settings.quickDurations || []), JSON.stringify(S.settings && S.settings.pomodoro || null), JSON.stringify(S.subjectMeta || {})].join('~');
+  if (view === 'dash') return [base, JSON.stringify(S.exams || []), JSON.stringify(S.tasks || []), JSON.stringify(S.settings || {}), JSON.stringify(ST.goals || {}), JSON.stringify(S.plan || {}), JSON.stringify(ST.byDay || {})].join('~');
+  return '';
+}
+function captureTimerDraft() {
+  const n = $('tNote'), a = $('tAct');
+  if (!n && !a) return null;
+  return { note: n ? n.value : null, noteDirty: !!(n && n.value !== n.defaultValue), act: a ? a.value : null, actDirty: !!(a && a.value !== a.defaultValue), noteFocus: !!(n && document.activeElement === n), actFocus: !!(a && document.activeElement === a), selStart: n && document.activeElement === n ? n.selectionStart : null, selEnd: n && document.activeElement === n ? n.selectionEnd : null };
+}
+function restoreTimerDraft(d) {
+  if (!d) return;
+  const n = $('tNote'), a = $('tAct');
+  if (n && d.noteDirty && n.value !== d.note) n.value = d.note;
+  if (a && d.actDirty && d.act != null && a.value !== d.act) a.value = d.act;
+  if (d.noteFocus && n) { n.focus(); try { n.setSelectionRange(d.selStart, d.selEnd); } catch { /* ignore */ } }
+  else if (d.actFocus && a) a.focus();
+}
+function paintLive() {
+  if (!S || !ST) return;
+  const setText = (id, v) => { const el = $(id); if (el && el.textContent !== v) el.textContent = v; };
+  const setHTML = (id, v) => { const el = $(id); if (el && el.innerHTML !== v) el.innerHTML = v; };
+  const today = liveToday(), week = liveWeek(), streak = liveStreak(), g = goalSecNow();
+  if (view === 'timer' && $('tw')) {
+    setText('stToday', fmtH(today)); setText('stWeek', fmtH(week));
+    setText('stStreak', streak + (streak === 1 ? ' day' : ' days'));
+    setText('stGoal', Math.round(Math.min(100, g ? today / g * 100 : 0)) + '%');
+  }
+  if (view === 'dash') {
+    setText('stToday', fmtH(today)); setText('stWeek', fmtH(week)); setText('stMonth', fmtH(liveMonth()));
+    setHTML('stStreak', `${streak}d <small class="muted">best ${Math.max(ST.bestStreak, streak)}d</small>`);
+    GA.live();
+    const extra = document.querySelector('[data-live-extra="day"]');
+    if (extra) extra.textContent = g ? `${fmtH(Math.max(0, g - (closedBetween(dayKeyNow(), dayKeyNow()) + goalLiveAdd('day'))))} to go` : 'Set a daily goal in Settings';
+    const todayK = dayKeyNow(), parts = activeParts(), days = [...Array(7)].map((_, i) => addD(k2d(todayK), i - 6));
+    const vals = days.map(d => (ST.byDay[dk(d)] || 0) + ((parts[dk(d)] || {}).sec || 0)), mx = Math.max(g || 0, 3600, ...vals);
+    document.querySelectorAll('.week7 .w7-row').forEach((row, i) => {
+      const v = vals[i]; if (v == null) return;
+      const val = row.querySelector('.w7-val'), track = row.querySelector('.w7-track');
+      if (val) { val.textContent = fmtH(v); val.classList.toggle('muted', !v); }
+      if (!track) return;
+      if (v > 0) { const w = `max(6px,${(v / mx * 100).toFixed(1)}%)`; let bar = track.querySelector('i'); if (!bar) { track.innerHTML = `<i style="width:${w}"></i>`; } else bar.style.width = w; }
+      else track.innerHTML = '';
+    });
+    document.querySelectorAll('[data-live-subj]').forEach(row => {
+      const k = row.dataset.liveSubj, G = ST.goals && ST.goals.subjects && ST.goals.subjects[k]; if (!G) return;
+      const done = G.done || 0;
+      const b = row.querySelector('.row b'), bar = row.querySelector('.bar i');
+      if (b) b.textContent = `${fmtH(done)} / ${fmtH(G.goal)}`;
+      if (bar && G.goal) bar.style.width = Math.min(100, done / G.goal * 100) + '%';
+    });
+  }
+}
 // Page load-in (main.enter) plays on a cold open and when the view changes. A same-view re-render — the timer/dashboard poll — must not replay it.
-async function render() { if (!S) return; const enter = (!render.painted || render.view !== view) && !render.suppressEnter; render.suppressEnter = false; render.painted = true; render.view = view; render.enter = enter; if (FLAG_VIEWS.includes(view)) markFlag('view:' + view); const html = await VIEWS[view](); const m = $('main'), sig = view + '\n' + html;
-  if (!enter && render.sig === sig) { AFTER[view]?.(); NOW.draw(); cometSync(); syncTabTitle(Date.now(), true); syncTabWorker(); return; } // same markup: the 30s stats poll must not rebuild the chart
+async function render() { if (!S) return; const enter = (!render.painted || render.view !== view) && !render.suppressEnter; render.suppressEnter = false; render.painted = true; render.view = view; render.enter = enter; if (FLAG_VIEWS.includes(view)) markFlag('view:' + view); const html = await VIEWS[view](); const m = $('main'), live = view === 'timer' || view === 'dash', sig = view + '\n' + (live ? liveStructKey() : html);
+  if (!enter && render.sig === sig) { paintLive(); if (view !== 'dash') AFTER[view]?.(); NOW.draw(); cometSync(); syncTabTitle(Date.now(), true); syncTabWorker(); return; } // same markup, or a timer/dash poll whose only change is live elapsed time
+  const draft = view === 'timer' ? captureTimerDraft() : null;
   render.sig = sig; const top = m.scrollTop, win = scrollY;
   m.innerHTML = (TITLES[view] ? `<h1 class="large-title">${esc(TITLES[view])}</h1>` : '') + html; Dur.bind(m);
   if (enter) { m.classList.remove('enter'); void m.offsetWidth; m.classList.add('enter'); } else { m.scrollTop = top; scrollTo(0, win); settleLogo(); }
-  AFTER[view]?.(); NOW.draw(); cometSync(); syncTabTitle(Date.now(), true); syncTabWorker(); }
+  restoreTimerDraft(draft); AFTER[view]?.(); NOW.draw(); cometSync(); syncTabTitle(Date.now(), true); syncTabWorker(); }
 $('main').addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b && ACT[b.dataset.act]) { if (b.type !== 'checkbox') e.preventDefault(); Promise.resolve(ACT[b.dataset.act](b, e)).catch(err => toast(err.message)); } });
 $('main').addEventListener('change', e => { const b = e.target.closest('[data-chg]'); if (b && ACT[b.dataset.chg]) Promise.resolve(ACT[b.dataset.chg](b, e)).catch(err => toast(err.message)); });
 $('main').addEventListener('input', e => { const b = e.target.closest('[data-inp]'); if (b && ACT[b.dataset.inp]) ACT[b.dataset.inp](b, e); });
@@ -584,7 +645,7 @@ VIEWS.timer = () => {
     <div class="row gap" style="width:min(520px,100%)"><select id="tAct" data-chg="tAct">${opt(S.activities, a?.activity ?? localStorage.activity ?? '', 'Activity (optional)')}</select><input id="tNote" placeholder="Note (optional)" value="${esc(a?.note || '')}"></div>
     <div class="ctrl">${ctrl}<button class="btn xl" data-act="fullscreen" title="Fullscreen focus (F)">⛶</button></div>
   </div>
-  ${statCards([[fmtH(liveToday()), 'Today'], [fmtH(liveWeek()), 'This week'], [liveStreak() + (liveStreak() === 1 ? ' day' : ' days'), 'Streak'], [Math.round(Math.min(100, goalSecNow() ? liveToday() / goalSecNow() * 100 : 0)) + '%', 'Daily goal']])}
+  ${statCards([[fmtH(liveToday()), 'Today', 'stToday'], [fmtH(liveWeek()), 'This week', 'stWeek'], [liveStreak() + (liveStreak() === 1 ? ' day' : ' days'), 'Streak', 'stStreak'], [Math.round(Math.min(100, goalSecNow() ? liveToday() / goalSecNow() * 100 : 0)) + '%', 'Daily goal', 'stGoal']])}
   <div class="card"><h3>Today</h3><div class="list">${todayItems() || '<p class="muted small">No sessions yet today. Start the timer!</p>'}</div></div>`;
 };
 // A cross-day session is listed on every study day it touches, with that day's active time
@@ -921,7 +982,7 @@ function ringFrame() {
 }
 function tick() {
   const now = Date.now();
-  if (S && view === 'dash') GA.live(); cometSync(); if (S && S.active && !S.active.paused) LOGO.kick();
+  if (S && (view === 'dash' || view === 'timer')) paintLive(); cometSync(); if (S && S.active && !S.active.paused) LOGO.kick();
   syncTabTitle(now);
   if (!S || !ST) return;
   const m = ringSample(now), a = S.active, l = m.l, p = UI.pomo;
@@ -1158,14 +1219,14 @@ VIEWS.dash = () => {
   const termDone = G.term ? G.term.done + goalLiveAdd('term') : 0;
   const ringH = sec => { const t = fmtH(sec), m = Math.round(sec / 60); if (sec >= 3600 && m % 60 === 0) return Math.round(m / 60) + 'h'; return t.length > 7 ? (sec / 3600).toFixed(sec >= 360000 ? 0 : 1) + 'h' : t; };
   const goalTile = (lbl, g, extra = '', key = lbl) => { if (!g) return ''; const pct = g.goal ? g.done / g.goal : 0, from = GA.from(key, pct), run = S.active && !S.active.paused, c = 2 * Math.PI * 84;
-    return `<div class="center"><div class="goal-ring"${tip(lbl + " goal \u00b7 " + fmtH(g.done) + " of " + fmtH(g.goal) + " (" + Math.round(pct * 100) + "%)")} data-gk="${esc(key)}" data-p="${pct}"${pct >= 1 ? ' data-done' : ''}${run ? ' data-run' : ''}><svg viewBox="0 0 200 200" class="ring">${ring(84, from)}${run ? `<g class="g-comet"><circle class="g-tail" cx="100" cy="100" r="84" style="stroke-dasharray:60 ${2 * Math.PI * 84 - 60};stroke-dashoffset:60"/><circle cx="100" cy="100" r="84" style="stroke-dasharray:30 ${2 * Math.PI * 84 - 30}"/></g>` : ''}</svg><svg class="g-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg><div class="ring-center"><b class="g-pct">${Math.round(from * 100)}%</b><span class="g-sub"><span class="g-done-t">${ringH(g.done)}</span><span>of ${ringH(g.goal)}</span></span></div></div><b>${lbl}</b><div class="muted small">${extra}</div></div>`; };
+    return `<div class="center"><div class="goal-ring"${tip(lbl + " goal \u00b7 " + fmtH(g.done) + " of " + fmtH(g.goal) + " (" + Math.round(pct * 100) + "%)")} data-gk="${esc(key)}" data-p="${pct}"${pct >= 1 ? ' data-done' : ''}${run ? ' data-run' : ''}><svg viewBox="0 0 200 200" class="ring">${ring(84, from)}${run ? `<g class="g-comet"><circle class="g-tail" cx="100" cy="100" r="84" style="stroke-dasharray:60 ${2 * Math.PI * 84 - 60};stroke-dashoffset:60"/><circle cx="100" cy="100" r="84" style="stroke-dasharray:30 ${2 * Math.PI * 84 - 30}"/></g>` : ''}</svg><svg class="g-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg><div class="ring-center"><b class="g-pct">${Math.round(from * 100)}%</b><span class="g-sub"><span class="g-done-t">${ringH(g.done)}</span><span>of ${ringH(g.goal)}</span></span></div></div><b>${lbl}</b><div class="muted small" data-live-extra="${esc(key)}">${extra}</div></div>`; };
   const paceTxt = g => g ? (g.remainingSec <= 0 ? 'Goal reached 🎉' : `need ${fmtH(g.perDaySec)}/day for ${g.daysLeft}d · forecast ${fmtH(g.forecastSec)}${g.onTrack ? ' ✓' : ''}`) : '';
   const exams = S.exams.filter(e => e.scheduled || daysUntil(e.date) >= 0).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4);
   const week = [...Array(7)].map((_, i) => addD(k2d(todayK), i - 6)), subjGoals = Object.entries(G.subjects || {});
   const parts = activeParts(), streakNow = liveStreak();
   UI.gaDay = todayK;
   UI.gaBase = { day: gSec ? { done: dayClosed, goal: gSec } : null, week: G.week && { ...G.week, done: weekClosed }, month: G.month && { ...G.month, done: monthClosed }, term: G.term && { ...G.term, done: G.term.done } };
-  return `${statCards([[fmtH(liveToday()), 'Today'], [fmtH(liveWeek()), 'This week'], [fmtH(liveMonth()), 'This month'], [`${streakNow}d <small class="muted">best ${Math.max(ST.bestStreak, streakNow)}d</small>`, 'Streak']])}
+  return `${statCards([[fmtH(liveToday()), 'Today', 'stToday'], [fmtH(liveWeek()), 'This week', 'stWeek'], [fmtH(liveMonth()), 'This month', 'stMonth'], [`${streakNow}d <small class="muted">best ${Math.max(ST.bestStreak, streakNow)}d</small>`, 'Streak', 'stStreak']])}
   <div class="card"><h3>Goals</h3><div class="goalgrid">${goalTile('Today', gSec ? { done: dayDone, goal: gSec } : null, gSec ? `${fmtH(Math.max(0, gSec - dayDone))} to go` : 'Set a daily goal in Settings', 'day')}
     ${goalTile('This week', G.week && { ...G.week, done: weekDone }, paceTxt(G.week), 'week')}${goalTile('This month', G.month && { ...G.month, done: monthDone }, paceTxt(G.month), 'month')}${goalTile(esc(t.name || 'Term'), G.term && { ...G.term, done: termDone }, paceTxt(G.term), 'term')}</div>
     ${!G.week && !G.month ? '<p class="muted small">Add weekly, monthly or term goals in Settings to see pace and forecasts.</p>' : ''}</div>
@@ -1176,7 +1237,7 @@ VIEWS.dash = () => {
 </div>
     <div class="card"><h3>Last 7 days</h3>${(() => { const vals = week.map(d => (ST.byDay[dk(d)] || 0) + ((parts[dk(d)] || {}).sec || 0)), mx = Math.max(gSec || 0, 3600, ...vals); return `<div class="week7">${week.map((d, i) => { const v = vals[i], m = medalOf(v); return `<div class="w7-row${dk(d) === todayK ? ' today' : ''}"${tip(fmtDate(d, { weekday: 'short', month: 'short', day: 'numeric' }) + ' \u00b7 ' + fmtH(v) + (m ? ' \u00b7 ' + m + ' medal' : '') + (gSec ? ' \u00b7 ' + Math.round(v / gSec * 100) + '% of goal' : ''))}><span class="w7-lbl">${fmtDate(d, { weekday: 'short', day: 'numeric' })}</span><div class="w7-track">${v > 0 ? `<i style="width:max(6px,${(v / mx * 100).toFixed(1)}%)"></i>` : ''}</div><span class="w7-medal">${m ? `<span class="medal m-${m}"></span>` : ''}</span><b class="w7-val${v ? '' : ' muted'}">${fmtH(v)}</b></div>`; }).join('')}</div>`; })()}</div>
   </div>
-  ${subjGoals.length ? `<div class="card"><h3>Weekly subject goals</h3>${subjGoals.map(([k, g]) => `<div class="sbar"${tip(k + ' \u00b7 ' + fmtH(g.done) + ' of ' + fmtH(g.goal) + ' this week (' + Math.round(g.done / g.goal * 100) + '%)')}><div class="row"><span><span class="dot" style="background:${color(k)}"></span> ${esc(k)}</span><b>${fmtH(g.done)} / ${fmtH(g.goal)}</b></div><div class="bar"><i style="width:${Math.min(100, g.done / g.goal * 100)}%;background:${color(k)}"></i></div></div>`).join('')}</div>` : ''}
+  ${subjGoals.length ? `<div class="card"><h3>Weekly subject goals</h3>${subjGoals.map(([k, g]) => `<div class="sbar" data-live-subj="${esc(k)}"${tip(k + ' \u00b7 ' + fmtH(g.done) + ' of ' + fmtH(g.goal) + ' this week (' + Math.round(g.done / g.goal * 100) + '%)')}><div class="row"><span><span class="dot" style="background:${color(k)}"></span> ${esc(k)}</span><b>${fmtH(g.done)} / ${fmtH(g.goal)}</b></div><div class="bar"><i style="width:${Math.min(100, g.done / g.goal * 100)}%;background:${color(k)}"></i></div></div>`).join('')}</div>` : ''}
   <div class="card"><h3>Last 14 days</h3><div class="chart">${stackChart()}</div><div class="legend">${legend()}</div></div>
   <div class="card"><h3>Study calendar</h3><div class="heat-scroll" id="heatS">${heatmap(ST.byDay)}</div>
     <div class="heat-key muted small">Less <i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i> More · dots = medal days</div></div>`;
