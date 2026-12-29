@@ -336,6 +336,15 @@ function createApp(opts = {}) {
     let n = 0; for (const ud of Object.values(store.db.userData || {})) { const fl = ud.flags ||= {}; if (!fl.onboarded) { fl.onboarded = 1; n++; }
       if (Array.isArray(ud.achNotified) && !ud.achNotified.includes('onboard')) ud.achNotified.push('onboard'); } // silent: already "notified"
     store.db.config.readyRoomGrant = { at: new Date().toISOString(), users: n }; store.save(); if (n && !opts.quiet) console.log('Granted Ready Room to ' + n + ' existing user(s)'); }
+  { // sessions deleted before trophy revocation left notified ids behind; drop anything remaining data no longer earns
+    let n = 0;
+    for (const uid of Object.keys(store.db.userData || {})) {
+      const ud = store.data(uid), hc = stats.ctxOf(ud.settings);
+      const pruned = analytics.pruneOrphanTrophies(ud), revoked = analytics.revokeUnearnedTrophies(ud, hc);
+      if (pruned || revoked) n++;
+    }
+    if (n) store.save();
+  }
 
   const send = (res, code, body, type = 'application/json', extra = {}) => {
     if (code >= 400 && res.log && body && typeof body === 'object' && body.error && !res.log.err) res.log.err = String(body.error);
@@ -589,6 +598,7 @@ function createApp(opts = {}) {
 
       // ---- authenticated, per-user data ----
       const ud = store.data(user.id), save = () => store.save(), h = stats.ctxOf(ud.settings);
+      const syncTrophies = () => { analytics.pruneOrphanTrophies(ud); analytics.revokeUnearnedTrophies(ud, h); };
       if (p === '/api/password' && M === 'POST') {
         if (!(await auth.verifyPassword(j.current || '', user.salt, user.hash))) return send(res, 401, { error: 'Current password is wrong' });
         if (!auth.validPassword(j.password)) return send(res, 400, { error: 'Password must be at least 8 characters' });
@@ -610,18 +620,20 @@ function createApp(opts = {}) {
         const r = from && to ? analytics.compare(list, from, to, o) : { current: analytics.report(list, { ...o, from, to }) };
         return send(res, 200, { ...r, cumulative: analytics.cumulative(list, h, from && to ? { from, to } : undefined) });
       }
-      const achFull = () => { if (analytics.pruneOrphanTrophies(ud)) save(); const A = analytics.achievements(ud, h);
+      const achFull = () => { let dirty = analytics.pruneOrphanTrophies(ud); const A = analytics.achievements(ud, h);
+        if (analytics.revokeUnearnedTrophies(ud, h, A)) dirty = true; if (dirty) save();
         const E = analytics.earnedCounts(store.db.users.map(x => { const d = store.data(x.id); return [d, stats.ctxOf(d.settings)]; })); // aggregate counts only
         for (const x of A.global) { const n = E.counts[x.id] || 0; x.earnedBy = { count: n, users: E.users, pct: E.users ? Math.round(n / E.users * 100) : 0 }; }
         return A; };
       if (p === '/api/achievements') return send(res, 200, achFull());
       // newly earned since last notification (first call silently records what's already earned).
       // Later calls claim the pending ids in the same request so overlapping polls cannot announce twice.
+      // achFull revokes ids remaining sessions no longer earn, so a later legitimate unlock can be claimed again.
       if (p === '/api/achievements/new' && M === 'GET') { const A = achFull(), r = achN.claim(ud, A); if (r.init || r.ids.length) save();
         const all = [...A.global, ...A.personal], tiers = TSpec.tiers(all), want = new Set(r.ids), seen = new Set(), neu = [];
         for (const a of all) if (want.has(a.id) && !seen.has(a.id)) { seen.add(a.id); neu.push({ ...a, spec: TSpec.spec(a, tiers[a.id], a.kind === 'subject' ? ud.subjectMeta[a.key]?.color : null) }); }
         return send(res, 200, { new: neu }); }
-      if (p === '/api/achievements/seen' && M === 'POST') { const A = analytics.achievements(ud, h), n = achN.markSeen(ud, A, Array.isArray(j.ids) ? j.ids.slice(0, 500) : []); if (n) save(); return send(res, 200, { ok: true, marked: n }); }
+      if (p === '/api/achievements/seen' && M === 'POST') { const A = achFull(), n = achN.markSeen(ud, A, Array.isArray(j.ids) ? j.ids.slice(0, 500) : []); if (n) save(); return send(res, 200, { ok: true, marked: n }); }
       if (p === '/api/flags' && M === 'POST') { const fl = ud.flags ||= {}, k = String(j.key || '');
         if (k === 'onboarded') fl.onboarded = 1; else if (k.startsWith('view:') && analytics.VIEW_KEYS.includes(k.slice(5))) { fl.views ||= []; if (!fl.views.includes(k.slice(5))) fl.views.push(k.slice(5)); }
         else { res.log.err = 'unknown flag: ' + k.replace(/[^\w:.-]/g, '').slice(0, 40); return send(res, 400, { error: 'unknown flag' }); }
@@ -715,16 +727,16 @@ function createApp(opts = {}) {
       if (p === '/api/sessions' && M === 'POST') { const s = { id: ud.nextId++, mode: 'manual', ...cleanSession(j, ud.settings && ud.settings.timezone) }; ud.sessions.push(s); ensureSubject(ud, s.subject); ensureActivity(ud, s.activity); rewardReferral(user); save(); return send(res, 200, s); }
       if (p === '/api/sessions/bulk' && M === 'POST') {
         const ids = new Set((Array.isArray(j.ids) ? j.ids : []).map(Number)), hit = ud.sessions.filter(s => ids.has(s.id));
-        if (j.action === 'delete') { ud.sessions = ud.sessions.filter(s => !ids.has(s.id)); save(); return send(res, 200, { deleted: hit.length, removed: hit }); }
+        if (j.action === 'delete') { ud.sessions = ud.sessions.filter(s => !ids.has(s.id)); syncTrophies(); save(); return send(res, 200, { deleted: hit.length, removed: hit }); }
         if (j.action === 'update') { const set = {}; if (j.set?.subject) set.subject = str(j.set.subject, 60); if (j.set?.activity !== undefined) set.activity = str(j.set.activity, 60);
-          hit.forEach(s => Object.assign(s, set)); ensureSubject(ud, set.subject); ensureActivity(ud, set.activity); save(); return send(res, 200, { updated: hit.length }); }
-        if (j.action === 'restore') { let n = 0; for (const s of Array.isArray(j.sessions) ? j.sessions.slice(0, 1000) : []) { try { ud.sessions.push({ id: ud.nextId++, ...cleanSession(s, ud.settings && ud.settings.timezone), ...(s.extUid ? { extUid: str(s.extUid, 210) } : {}) }); n++; } catch { /* skip */ } } save(); return send(res, 200, { restored: n }); }
+          hit.forEach(s => Object.assign(s, set)); ensureSubject(ud, set.subject); ensureActivity(ud, set.activity); syncTrophies(); save(); return send(res, 200, { updated: hit.length }); }
+        if (j.action === 'restore') { let n = 0; for (const s of Array.isArray(j.sessions) ? j.sessions.slice(0, 1000) : []) { try { ud.sessions.push({ id: ud.nextId++, ...cleanSession(s, ud.settings && ud.settings.timezone), ...(s.extUid ? { extUid: str(s.extUid, 210) } : {}) }); n++; } catch { /* skip */ } } syncTrophies(); save(); return send(res, 200, { restored: n }); }
         return send(res, 400, { error: 'action must be delete, update or restore' });
       }
       let m = /^\/api\/sessions\/(\d+)$/.exec(p);
       if (m) {
         const i = ud.sessions.findIndex(s => s.id === +m[1]); if (i < 0) return send(res, 404, { error: 'not found' });
-        if (M === 'DELETE') { const [gone] = ud.sessions.splice(i, 1); save(); return send(res, 200, { ok: true, removed: gone }); }
+        if (M === 'DELETE') { const [gone] = ud.sessions.splice(i, 1); syncTrophies(); save(); return send(res, 200, { ok: true, removed: gone }); }
         if (M === 'PUT') {
           const prev = ud.sessions[i], tz = ud.settings && ud.settings.timezone;
           const moved = (j.start !== undefined && Math.abs(+new Date(j.start) - +new Date(prev.start)) >= 60000) || (j.end !== undefined && Math.abs(+new Date(j.end) - +new Date(prev.end)) >= 60000);
@@ -740,14 +752,14 @@ function createApp(opts = {}) {
             } else if (Array.isArray(prev.segments) && prev.segments.length) { merged.segments = prev.segments; merged.start = prev.start; merged.end = prev.end; }
           }
           const next = cleanSession(merged, tz);
-          Object.assign(prev, next); ensureSubject(ud, prev.subject); ensureActivity(ud, prev.activity); save(); return send(res, 200, prev);
+          Object.assign(prev, next); ensureSubject(ud, prev.subject); ensureActivity(ud, prev.activity); syncTrophies(); save(); return send(res, 200, prev);
         }
         return send(res, 405, { error: 'method' });
       }
       // ---- subjects & activities ----
       if (p === '/api/subjects' && M === 'POST') { ensureSubject(ud, str(j.name, 60)); save(); return send(res, 200, ud.subjects); }
       if (p === '/api/subjects' && M === 'DELETE') { // sessions stay (they still feed general trophies); this subject's ladder and earned-notification rows go in the same save
-        const name = ud.subjects.find(s => s === j.name); ud.subjects = ud.subjects.filter(s => s !== j.name); if (name) analytics.dropSubjectTrophies(ud, name); save(); return send(res, 200, ud.subjects); }
+        const name = ud.subjects.find(s => s === j.name); ud.subjects = ud.subjects.filter(s => s !== j.name); if (name) analytics.dropSubjectTrophies(ud, name); syncTrophies(); save(); return send(res, 200, ud.subjects); }
       if (p === '/api/subjects' && M === 'PUT') { // update meta and/or rename (renames past sessions too)
         const name = str(j.name, 60); if (!ud.subjects.includes(name)) return send(res, 404, { error: 'unknown subject' });
         const meta = ud.subjectMeta[name] ||= {};
@@ -759,7 +771,7 @@ function createApp(opts = {}) {
           ud.subjects[ud.subjects.indexOf(name)] = nn; ud.subjectMeta[nn] = meta; delete ud.subjectMeta[name];
           for (const c of [ud.sessions, ud.exams, ud.tasks]) c.forEach(x => { if (x.subject === name) x.subject = nn; }); if (ud.active?.subject === name) ud.active.subject = nn; }
         if (Array.isArray(j.order)) { const o = j.order.filter(x => ud.subjects.includes(x)); if (o.length === ud.subjects.length) ud.subjects = o; }
-        save(); return send(res, 200, { subjects: ud.subjects, subjectMeta: ud.subjectMeta });
+        syncTrophies(); save(); return send(res, 200, { subjects: ud.subjects, subjectMeta: ud.subjectMeta });
       }
       if (p === '/api/activities' && M === 'POST') { ensureActivity(ud, str(j.name, 60)); save(); return send(res, 200, ud.activities); }
       if (p === '/api/activities' && M === 'PUT') { const name = str(j.name, 60), nn = str(j.rename, 60); const i = ud.activities.indexOf(name); if (i < 0) return send(res, 404, { error: 'unknown activity' });
@@ -827,7 +839,7 @@ function createApp(opts = {}) {
         if (j.background !== undefined) { if (!j.background || typeof j.background !== 'object' || Array.isArray(j.background)) return send(res, 400, { error: 'background must be an object' });
           try { s.background = mix.cleanBackground(j.background, s.background); } catch (e) { return send(res, 400, { error: e.message }); } }
         if (j.lang !== undefined) { if (j.lang && !i18n.LANGS.includes(j.lang)) return send(res, 400, { error: 'unsupported language' }); s.lang = j.lang || ''; }
-        save(); return send(res, 200, { ok: true });
+        syncTrophies(); save(); return send(res, 200, { ok: true });
       }
 
       // ---- bug reports (any user submits; only admins review) ----
