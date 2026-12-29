@@ -231,11 +231,11 @@ test('startup reconciles notified trophies left behind by a session deleted befo
   assert.ok(!fresh.includes('first'));
 });
 
-test('client drops seen marks and unlock cards for trophies that are no longer earned and the shell cache is v185', () => {
+test('client drops seen marks and unlock cards for trophies that are no longer earned and the shell cache is v186', () => {
   const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
   assert.match(app, /function pruneSeenAch/);
   assert.match(app, /function dropUnearnedTrophyClient/);
   assert.match(app, /dropUnearnedTrophyClient\(A\)/);
   assert.match(app, /await refresh\(\); checkAchievements\(\); return undoToast\('Session deleted'/);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v185/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v186/);
 });
