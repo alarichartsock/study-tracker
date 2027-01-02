@@ -35,7 +35,7 @@ test('timer and dashboard polls key off session structure, not live elapsed tota
   assert.match(app, /if \(S && \(view === 'dash' \|\| view === 'timer'\)\) paintLive\(\)/);
   assert.match(app, /setInterval\(\(\) => \{ if \(ME && !document\.hidden && !\$\('dlg'\)\.open && \['timer', 'dash'\]\.includes\(view\)\) refresh\(\)/);
   assert.match(app, /'stToday'/);
-  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v187/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8'), /studyhertz-shell-v188/);
 
   const base = {
     view: 'timer', sel: 'CARS', goalSec: 7200, today: 60, week: 60, streak: 1,

@@ -88,7 +88,7 @@ test('stats activity, weekday and hour bars stack by subject color', () => {
   assert.match(js, /bars\(c\.bySubject, c\.total, color\)\}/); assert.match(js, /<span>Medals<\/span>/);
   assert.match(js, /const enter = \(!render\.painted \|\| render\.view !== view\) && !render\.suppressEnter/);
   assert.match(css, /\.bar\.segs\{display:flex\}/); assert.doesNotMatch(css, /\.bar\.segs\{[^}]*animation/); assert.match(css, /\.stack \.hcol-bar i:last-child\{border-radius:3px 3px 0 0\}/);
-  assert.match(pub('sw.js'), /studyhertz-shell-v187/);
+  assert.match(pub('sw.js'), /studyhertz-shell-v188/);
 });
 
 test('study momentum chart stacks cumulative hours in each subject color', () => {
@@ -127,7 +127,7 @@ test('study momentum chart stacks cumulative hours in each subject color', () =>
   assert.match(js, /function cumHi\(block, name\)/); assert.match(js, /block\.dataset\.pin/); assert.match(js, /e\.pointerType !== 'mouse'/);
   assert.match(css, /\.cum-block\[data-hi\] \.cum-band/); assert.match(css, /@keyframes cum-draw/);
   assert.match(css, /html:not\(\[data-anim="0"\]\) \.cum-draw/); assert.match(css, /prefers-reduced-motion:reduce\)\{\.cum-draw\{animation:none/);
-  assert.match(css, /\[data-anim="0"\] \.cum-draw/); assert.match(pub('sw.js'), /studyhertz-shell-v187/);
+  assert.match(css, /\[data-anim="0"\] \.cum-draw/); assert.match(pub('sw.js'), /studyhertz-shell-v188/);
   assert.match(js, /Study momentum/); assert.match(js, /No study time in this range/);
   assert.match(js, /aria-label="Study momentum, cumulative study hours by subject"/);
   assert.match(js, /setInterval\(\(\) => \{ if \(ME && !document\.hidden && !\$\('dlg'\)\.open && view === 'stats'\) refresh\(\)\.catch\(\(\) => \{\}\); \}, 30000\)/);
@@ -333,6 +333,7 @@ test('now-studying card: off-timer only, reuses timer actions (stop flow, shared
   assert.match(js, /ACT\.discard = async \(\) => \{ if \(!S\.active \|\| !confirm\('Discard this session\? It will not be saved\.'\)\)/); assert.match(js, /if \(v === 'discard'\) return ACT\.discard\(\);/);
   assert.equal((js.match(/\/api\/timer\/discard/g) || []).length, 1); assert.match(js, /e\.key === 'shTimerPing'/); assert.match(js, /localStorage\.nowMin/);
   assert.match(js, /role', 'region'\); el\.setAttribute\('aria-label', 'Session in progress'\)/); assert.match(css, /@media\(max-width:699px\)\{\.now-card\{right:12px;bottom:calc\(88px/);
+  assert.match(js, /function nowAnchorPlace\(/); assert.match(js, /localStorage\.nowPos/); assert.doesNotMatch(css, /html\[data-now="l"\] \.now-card:not\(\.min\)\{left:0;right:0/);
 });
 test('ui: trophy hover uses a static hit box + debounced sheen; session card size setting', () => {
   const fs = require('fs'), path = require('path'), js = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8'), css = fs.readFileSync(path.join(__dirname, '../public/style.css'), 'utf8');
@@ -498,7 +499,7 @@ test('timer ring copy wraps inside the stroke and the clock scales with the ring
   assert.doesNotMatch(fn, /ellipsis|line-clamp|textOverflow|slice\(0,/);
   const tickSrc = app.slice(app.indexOf('function tick()'), app.indexOf('// Now-studying card'));
   assert.ok(tickSrc.indexOf('fitRingText()') > tickSrc.indexOf('tSubLbl'));
-  assert.match(pub('sw.js'), /studyhertz-shell-v187/);
+  assert.match(pub('sw.js'), /studyhertz-shell-v188/);
 });
 
 test('settings subject rows keep the name on the left and the weekly goal with the buttons', () => {
