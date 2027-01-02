@@ -1022,23 +1022,86 @@ function tick() {
   fitRingText();
   if (animLevel() >= 1 && (m.running || ringMot.ease)) ringKick(); else ringHalt();
 }
+// Keep the now-studying card on the same corner when it expands or collapses, including after a drag.
+// The nearer horizontal and vertical edges stay put; the box is then clamped inside the viewport.
+function nowAnchorPlace(anchor, size, view, margin) {
+  margin = margin == null ? 8 : margin;
+  const keepRight = anchor.left + (anchor.width || 0) / 2 >= view.width / 2;
+  const keepBottom = anchor.top + (anchor.height || 0) / 2 >= view.height / 2;
+  const right = anchor.right != null ? anchor.right : anchor.left + (anchor.width || 0);
+  const bottom = anchor.bottom != null ? anchor.bottom : anchor.top + (anchor.height || 0);
+  let left = keepRight ? right - size.width : anchor.left;
+  let top = keepBottom ? bottom - size.height : anchor.top;
+  const maxL = Math.max(margin, view.width - size.width - margin);
+  const maxT = Math.max(margin, view.height - size.height - margin);
+  left = Math.min(maxL, Math.max(margin, left));
+  top = Math.min(maxT, Math.max(margin, top));
+  return { left, top, keepRight, keepBottom };
+}
+function nowReadPos() { try { const p = JSON.parse(localStorage.nowPos || 'null'); return p && isFinite(p.left) && isFinite(p.top) ? p : null; } catch { return null; } }
+function nowSavePos(left, top) { try { localStorage.nowPos = JSON.stringify({ left, top }); } catch { /* ignore */ } }
 // Now-studying card: while a session runs and you're on any other view, a compact card (bottom-right; above the tab bar on mobile)
 // shows the subject, live time and a ring with the shared-clock hairline, plus Pause/Resume, Stop (the timer's save flow) and Discard
 // (same confirm). Tapping it opens the timer. It can be minimized to a pill (remembered). Uses S.active and the existing ACT handlers.
-const NOW = (() => { let el = null, key = '';
+const NOW = (() => { let el = null, key = '', drag = null, placed = false, animating = false;
+  const viewBox = () => ({ width: innerWidth, height: innerHeight });
+  const applyBox = (left, top) => { el.classList.add('placed'); el.style.left = left + 'px'; el.style.top = top + 'px'; el.style.right = 'auto'; el.style.bottom = 'auto'; };
+  const rectOf = () => { const prev = el.style.transform; el.style.transform = 'none'; const r = el.getBoundingClientRect(); el.style.transform = prev; return r; };
+  const clearAnimSize = () => { if (!el) return; el.classList.remove('now-anim'); el.style.width = ''; el.style.height = ''; el.style.transition = ''; el.style.overflow = ''; animating = false; };
+  const place = (anchor, animate) => {
+    if (!el || el.hidden) return;
+    clearAnimSize();
+    const saved = nowReadPos();
+    if (!anchor && saved && !placed) applyBox(saved.left, saved.top);
+    const before = rectOf();
+    const size = { width: before.width, height: before.height };
+    const from = anchor || { left: before.left, top: before.top, width: before.width, height: before.height, right: before.right, bottom: before.bottom };
+    const next = nowAnchorPlace(from, size, viewBox());
+    placed = true;
+    if (saved || anchor) nowSavePos(next.left, next.top);
+    const after = { left: next.left, top: next.top, width: size.width, height: size.height };
+    const snap = !animate || !anchor || animLevel() < 1 || (Math.abs(after.left - anchor.left) < 0.5 && Math.abs(after.top - anchor.top) < 0.5 && Math.abs(after.width - anchor.width) < 0.5 && Math.abs(after.height - anchor.height) < 0.5);
+    if (snap) { applyBox(next.left, next.top); return; }
+    animating = true; el.classList.add('now-anim', 'placed');
+    el.style.right = 'auto'; el.style.bottom = 'auto'; el.style.transition = 'none';
+    el.style.left = anchor.left + 'px'; el.style.top = anchor.top + 'px';
+    el.style.width = anchor.width + 'px'; el.style.height = anchor.height + 'px';
+    void el.offsetWidth;
+    el.style.transition = 'left .22s var(--ease),top .22s var(--ease),width .22s var(--ease),height .22s var(--ease),border-radius .22s var(--ease)';
+    el.style.left = after.left + 'px'; el.style.top = after.top + 'px';
+    el.style.width = after.width + 'px'; el.style.height = after.height + 'px';
+    const done = e => { if (e && e.propertyName && e.propertyName !== 'width') return; el.removeEventListener('transitionend', done); clearAnimSize(); applyBox(after.left, after.top); };
+    el.addEventListener('transitionend', done); setTimeout(() => done(), 280);
+  };
   const mk = () => { el = document.createElement('section'); el.id = 'nowCard'; el.className = 'now-card glass'; el.setAttribute('role', 'region'); el.setAttribute('aria-label', 'Session in progress');
-    el.addEventListener('click', e => { const b = e.target.closest('[data-now]'); if (!b) { if (el.classList.contains('min')) return set(false); return go('timer'); } e.stopPropagation(); const k = b.dataset.now;
+    el.addEventListener('click', e => { if (el.dataset.dragged) { delete el.dataset.dragged; e.preventDefault(); e.stopPropagation(); return; } const b = e.target.closest('[data-now]'); if (!b) { if (el.classList.contains('min')) return set(false); return go('timer'); } e.stopPropagation(); const k = b.dataset.now;
       if (k === 'min') return set(true); if (k === 'max') return set(false); Promise.resolve(ACT[k]()).catch(er => toast(er.message)); });
-    el.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === el.querySelector('.now-body')) { e.preventDefault(); go('timer'); } }); document.body.appendChild(el); };
-  const set = m => { localStorage.nowMin = m ? '1' : ''; key = ''; draw(); };
-  const draw = () => { const a = S && S.active, show = !!(ME && a && view !== 'timer'); if (!show) { if (el) el.hidden = true; key = ''; return; } if (!el) mk(); el.hidden = false;
+    el.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === el.querySelector('.now-body')) { e.preventDefault(); go('timer'); } });
+    el.addEventListener('pointerdown', e => { if (e.button && e.button !== 0) return; if (e.target.closest('button') && !el.classList.contains('min') && e.target.closest('[data-now]') && e.target.closest('[data-now]').dataset.now !== 'min') return;
+      el.classList.add('now-ready'); if (!placed) place(null, false); const r = rectOf(); drag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: r.left, top: r.top, moved: false }; });
+    el.addEventListener('pointermove', e => { if (!drag || e.pointerId !== drag.id) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+      drag.moved = true; el.classList.add('dragging'); try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      const size = rectOf(), next = nowAnchorPlace({ left: drag.left + dx, top: drag.top + dy, width: size.width, height: size.height, right: drag.left + dx + size.width, bottom: drag.top + dy + size.height }, { width: size.width, height: size.height }, viewBox());
+      applyBox(next.left, next.top); });
+    const endDrag = e => { if (!drag || (e && e.pointerId !== drag.id)) return; const moved = drag.moved; drag = null; el.classList.remove('dragging'); if (!moved) return; el.dataset.dragged = '1'; const r = rectOf(); nowSavePos(r.left, r.top); };
+    el.addEventListener('pointerup', endDrag); el.addEventListener('pointercancel', endDrag);
+    el.addEventListener('animationend', e => { if (e.target === el && e.animationName === 'now-in') el.classList.add('now-ready'); });
+    document.body.appendChild(el); addEventListener('resize', () => { if (el && !el.hidden && placed) place(null, false); }); };
+  const set = m => { if (el) el.classList.add('now-ready'); const anchor = el && !el.hidden ? rectOf() : null; localStorage.nowMin = m ? '1' : ''; key = ''; draw(anchor); };
+  const draw = anchor => { const a = S && S.active, show = !!(ME && a && view !== 'timer'); if (!show) { if (el) el.hidden = true; key = ''; return; } if (!el) mk(); const wasHidden = el.hidden; el.hidden = false;
     const min = !!localStorage.nowMin, k = [a.start, a.paused, a.subject, a.activity || '', sel, min, a.targetSec].join('|'), c = color(sel || a.subject);
-    if (k !== key) { key = k; el.classList.toggle('min', min); el.classList.toggle('paused', !!a.paused); el.style.setProperty('--subj', c);
+    if (k !== key) { const hold = anchor || (!wasHidden && placed && rectOf()); key = k; el.classList.toggle('min', min); el.classList.toggle('paused', !!a.paused); el.style.setProperty('--subj', c);
       const ring = '<svg class="now-ring" viewBox="0 0 200 200" aria-hidden="true"><circle class="ring-bg" cx="100" cy="100" r="84"/>' + (a.paused ? '' : '<g class="g-comet"><circle class="g-tail" cx="100" cy="100" r="84" style="stroke-dasharray:60 ' + (2 * Math.PI * 84 - 60) + ';stroke-dashoffset:60"/><circle cx="100" cy="100" r="84" style="stroke-dasharray:30 ' + (2 * Math.PI * 84 - 30) + '"/></g>') + '</svg>';
       el.innerHTML = min ? '<button class="now-pill" data-now="max" aria-label="Show session card: ' + esc(a.subject) + '">' + ring + '<span class="dot" style="background:' + c + '"></span><b class="now-t"></b></button>'
         : '<div class="now-body" tabindex="0" role="button" aria-label="Open the timer">' + ring + '<div class="now-txt"><span class="now-s"><span class="dot" style="background:' + c + '"></span>' + esc(a.subject) + (a.activity ? ' <span class="muted">\u00b7 ' + esc(a.activity) + '</span>' : '') + '</span><b class="now-t"></b><span class="muted small now-st">' + (a.paused ? 'Paused' : 'Studying') + '</span></div></div>' +
-          '<div class="now-btns">' + (a.paused ? '<button class="btn small" data-now="resume">Resume</button>' : '<button class="btn small" data-now="pause">Pause</button>') + '<button class="btn small primary" data-now="stop">Stop</button><button class="btn small danger ghost" data-now="discard">Discard</button><button class="icon now-x" data-now="min" aria-label="Minimize session card" title="Minimize">\u2013</button></div>'; }
-    const t = el.querySelector('.now-t'); if (t) { const l = live(), v = a.targetSec ? Math.max(0, a.targetSec - l) : l; t.textContent = fmtClock(v); } };
+          '<div class="now-btns">' + (a.paused ? '<button class="btn small" data-now="resume">Resume</button>' : '<button class="btn small" data-now="pause">Pause</button>') + '<button class="btn small primary" data-now="stop">Stop</button><button class="btn small danger ghost" data-now="discard">Discard</button><button class="icon now-x" data-now="min" aria-label="Minimize session card" title="Minimize">\u2013</button></div>';
+      const t = el.querySelector('.now-t'); if (t) { const l = live(), v = a.targetSec ? Math.max(0, a.targetSec - l) : l; t.textContent = fmtClock(v); }
+      if (anchor) place(hold && hold.width ? hold : null, true);
+      else if (animLevel() < 1 || el.classList.contains('now-ready')) place(hold && hold.width ? hold : null, false);
+      else el.addEventListener('animationend', ev => { if (ev.target === el && ev.animationName === 'now-in' && !el.hidden && !placed) place(null, false); }, { once: true });
+      return; }
+    const t = el.querySelector('.now-t'); if (t) { const l = live(), v = a.targetSec ? Math.max(0, a.targetSec - l) : l; t.textContent = fmtClock(v); }
+    if (wasHidden || !placed) { if (animLevel() < 1 || el.classList.contains('now-ready')) place(null, false); else el.addEventListener('animationend', ev => { if (ev.target === el && ev.animationName === 'now-in' && !el.hidden && !placed) place(null, false); }, { once: true }); } };
   return { draw }; })();
 // Second boundary of the running clock (session start + accum), so the title flips with the elapsed second
 // instead of drifting off a setInterval phase. Background tabs clamp this; the worker and the visible-tab
